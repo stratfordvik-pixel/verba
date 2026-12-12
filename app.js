@@ -2,7 +2,7 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const KEY = 'verba.v1';
 
 /* ---------- FSRS-4.5 ---------- */
@@ -67,7 +67,7 @@ function checkAnswer(input, form, lemma){
 }
 
 /* ---------- state ---------- */
-const DEFAULT = () => ({ v: 1, settings: { newPerDay: 3, target: 0.9, audio: true }, cards: {}, custom: [], sentences: [], days: {} });
+const DEFAULT = () => ({ v: 1, settings: { newPerDay: 3, target: 0.9, audio: true, remind: false, remindHour: 19 }, cards: {}, custom: [], sentences: [], days: {} });
 let S = load();
 function load(){
   try { const raw = localStorage.getItem(KEY); if (raw){ const o = JSON.parse(raw); if (o && o.v === 1) return Object.assign(DEFAULT(), o, { settings: Object.assign(DEFAULT().settings, o.settings) }); } }
@@ -201,7 +201,7 @@ function startSession(extra = 0){
   render();
 }
 function endSession(){
-  const rec = dayRec(); rec.done = dueCards().length === 0; save();
+  const rec = dayRec(); rec.done = dueCards().length === 0; save(); syncMeta();
   const st = sess.stats; sess = null;
   $('#tabs').hidden = false;
   $('#top').innerHTML = '<h1>Session complete</h1>';
@@ -485,6 +485,11 @@ function renderSettings(){
     <p class="small muted">The scheduler times each review so you'd still recall the word with this probability.</p></div>
   <div class="field"><label><input type="checkbox" id="au" ${st.audio ? 'checked' : ''} style="width:22px;height:22px;vertical-align:middle;margin-right:8px">Pronunciation audio</label>
     <p class="small muted">Uses your phone's built-in voice, which works offline.</p></div>
+  <h2>Daily reminder</h2>
+  <div class="field"><label><input type="checkbox" id="rm" ${st.remind ? 'checked' : ''} style="width:22px;height:22px;vertical-align:middle;margin-right:8px">Remind me if I haven't practised</label>
+    <label for="rh" class="small muted" style="font-weight:400;margin-top:8px">Not before</label>
+    <select id="rh">${[7,8,9,10,12,14,16,17,18,19,20,21].map(h => `<option value="${h}">${String(h).padStart(2,'0')}:00</option>`).join('')}</select>
+    <p class="small muted" id="rmnote">Android decides the exact moment (it batches background tasks to save battery), so the reminder arrives some time after this hour, not on the dot. Needs the app installed from Chrome. No reminder if you've already done today's session.</p></div>
   <h2>Backup</h2>
   <p class="small muted">Your progress lives only on this phone. Save a backup file now and then.</p>
   <p style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="bk">Save backup</button><label class="btn ghost" for="rs">Restore backup</label><input type="file" id="rs" accept="application/json,.json" hidden></p>
@@ -496,6 +501,8 @@ function renderSettings(){
   $('#minus').onclick = () => setN(-1); $('#plus').onclick = () => setN(1);
   $('#tg').value = String(st.target); $('#tg').onchange = e => { st.target = +e.target.value; save(); };
   $('#au').onchange = e => { st.audio = e.target.checked; save(); };
+  $('#rh').value = String(st.remindHour); $('#rh').onchange = e => { st.remindHour = +e.target.value; save(); syncMeta(); };
+  $('#rm').onchange = async e => { const r = await setReminder(e.target.checked); if (!r.ok){ e.target.checked = false; st.remind = false; save(); sheet(`<h3>Reminder not available</h3><p>${esc(r.why)}</p><div class="btns"><button class="btn" data-a="close">OK</button></div>`, () => closeSheet()); } };
   $('#bk').onclick = () => {
     const blob = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' }), a = document.createElement('a');
     const d = new Date(); a.href = URL.createObjectURL(blob); a.download = `verba-backup-${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}.json`;
@@ -533,6 +540,37 @@ function toast(msg, btn, fn){
   if (btn) el.querySelector('button').onclick = fn; else { clearTimeout(toastT); toastT = setTimeout(() => el.remove(), 3200); }
 }
 
+/* ---------- reminders ---------- */
+// The page shares a small summary with the service worker, which shows the reminder when Android runs a periodic background sync.
+async function syncMeta(){
+  try {
+    if (!('caches' in window)) return;
+    const t = today(), fc = {};
+    for (let i = 0; i < 14; i++) fc[t+i] = 0;
+    for (const id in S.cards){ const c = S.cards[id]; if (c.susp) continue; for (const k of ['m','p']){ const d = Math.max(t, c[k].due); if (d in fc) fc[d]++; } }
+    const nNew = (window.DECK || []).length + (S.custom || []).length > Object.keys(S.cards).length ? S.settings.newPerDay : 0;
+    let doneDay = -1; for (const d in S.days) if (S.days[d].done || S.days[d].reviews || S.days[d].news) doneDay = Math.max(doneDay, +d);
+    const c = await caches.open('verba-meta'), old = await c.match('meta').then(r => r ? r.json() : {}).catch(() => ({}));
+    await c.put('meta', new Response(JSON.stringify({ remind: S.settings.remind, hour: S.settings.remindHour, doneDay, due: fc, nNew, notifiedDay: old.notifiedDay || -1 }), { headers: { 'content-type': 'application/json' } }));
+  } catch (e) {}
+}
+async function setReminder(on){
+  const st = S.settings;
+  if (!on){ st.remind = false; save(); syncMeta(); try { const r = await navigator.serviceWorker.getRegistration(); if (r && r.periodicSync) await r.periodicSync.unregister('verba-reminder'); } catch (e) {} return { ok: true }; }
+  if (!('serviceWorker' in navigator) || !('Notification' in window)) return { ok: false, why: 'This browser does not support notifications. Install the app from Chrome on Android.' };
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (!reg || !reg.periodicSync) return { ok: false, why: 'Background reminders need Chrome on Android with the app installed (⋮ → Install app). If you are using the app installed, your phone may not support them: a repeating reminder in your calendar or clock app is a reliable alternative.' };
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') return { ok: false, why: 'Notifications are blocked. Allow them for Verba in Android Settings → Apps → Verba → Notifications, then try again.' };
+  try {
+    const ps = await navigator.permissions.query({ name: 'periodic-background-sync' });
+    if (ps.state !== 'granted') return { ok: false, why: 'Android only allows background reminders for installed apps. Open this page in Chrome, tap ⋮ → Install app, then turn the reminder on from the installed app.' };
+    await reg.periodicSync.register('verba-reminder', { minInterval: 4 * 3600 * 1000 });
+  } catch (e) { return { ok: false, why: 'Your phone refused the background reminder (' + (e.message || e) + '). A repeating reminder in your calendar or clock app is a reliable alternative.' }; }
+  st.remind = true; save(); await syncMeta(); toast('Reminder on');
+  return { ok: true };
+}
+
 /* ---------- boot ---------- */
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-tab]'); if (t){ tab = t.dataset.tab; sess = null; render(); return; }
@@ -549,3 +587,4 @@ if ('serviceWorker' in navigator && window.isSecureContext && location.protocol 
   });
 }
 render();
+syncMeta();
