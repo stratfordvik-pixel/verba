@@ -1,6 +1,6 @@
 // Verba service worker: keeps the whole app available offline.
 // Bump VERSION on every release so phones fetch the new files.
-const VERSION = 'verba-2026-12-12.2';
+const VERSION = 'verba-2026-12-13.1';
 const FILES = ['./', 'index.html', 'app.js', 'words.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png',
   'fonts/fraunces-latin-600-normal.woff2', 'fonts/public-sans-latin-400-normal.woff2',
@@ -28,6 +28,8 @@ async function maybeRemind(){
   const c = await caches.open('verba-meta'), r = await c.match('meta');
   if (!r) return;
   const m = await r.json(), t = localDay();
+  m.lastSync = Date.now();
+  await c.put('meta', new Response(JSON.stringify(m), { headers: { 'content-type': 'application/json' } }));
   if (!m.remind || m.doneDay >= t || m.notifiedDay >= t || new Date().getHours() < m.hour) return;
   const due = (m.due && m.due[t]) || 0, n = m.nNew || 0;
   if (!due && !n) return;

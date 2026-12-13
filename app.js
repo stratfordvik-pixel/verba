@@ -2,7 +2,7 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const KEY = 'verba.v1';
 
 /* ---------- FSRS-4.5 ---------- */
@@ -288,18 +288,20 @@ function clozeView(task, w, label, onDone){
   const D = sess.data;
   if (!D.ex){ const c = cardOf(w.w); D.ex = task.t === 'check' ? (w.ex[1] || w.ex[0]) : nextExample(c, w); if (c) save(); }
   const form = formIn(D.ex) || w.w, gapped = esc(D.ex).replace(/\{[^}]*\}/, `<span class="gap">${D.hint ? esc(form[0]) + '…' : '?'}</span>`);
+  const showDef = D.defShown || D.res;
   $('#view').innerHTML = `<div class="kind">${label}</div>
-    <div class="def">${esc(w.def)}</div>
     <div class="ctx">${gapped}</div>
-    <form id="f" autocomplete="off"><input type="text" id="ans" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="Type the word" aria-label="Your answer" ${D.res ? 'disabled' : ''} value="${esc(D.val || '')}"></form>
-    ${D.res ? '' : `<div class="actions" style="display:flex;gap:10px"><button class="btn ghost" id="hint" ${D.hint ? 'disabled' : ''}>First letter</button><button class="btn" style="flex:1" id="chk">Check</button></div>`}
+    <p class="small muted" style="margin-top:-6px">${esc(w.pos || 'word')} · ${form.length} letters${D.hint ? ', starts with "' + esc(form[0]) + '"' : ''}</p>
+    ${showDef && !D.res ? `<div class="card"><span class="small muted">Meaning</span><div class="def" style="margin:2px 0 0">${esc(w.def)}</div></div>` : ''}
+    <form id="f" autocomplete="off"><input type="text" id="ans" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="Type the missing word" aria-label="Your answer" ${D.res ? 'disabled' : ''} value="${esc(D.val || '')}"></form>
+    ${D.res ? '' : `<div class="actions" style="display:flex;gap:10px"><button class="btn ghost" id="hint" ${D.hint ? 'disabled' : ''}>${D.defShown ? 'First letter' : 'Show meaning'}</button><button class="btn" style="flex:1" id="chk">Check</button></div>`}
     <div id="out"></div>`;
   const inp = $('#ans');
   if (!D.res){
     setTimeout(() => inp.focus(), 50);
     const go = e => { e && e.preventDefault(); D.val = inp.value; D.res = checkAnswer(inp.value, form, w.w); renderSession(); };
     $('#f').onsubmit = go; $('#chk').onclick = go;
-    $('#hint').onclick = () => { D.hint = true; D.val = inp.value; renderSession(); };
+    $('#hint').onclick = () => { if (D.defShown) D.hint = true; else D.defShown = true; D.val = inp.value; renderSession(); };
     return;
   }
   const ok = D.res !== 'wrong';
@@ -347,7 +349,7 @@ function tProduce(task, w){
   };
   clozeView(task, w, task.again ? 'Once more · type the word' : 'Type the word', ok => {
     const D = sess.data;
-    if (ok) return `<p class="small muted">How did that feel?</p><div class="actions">${gradeButtons(w.w, 'p', D.hint ? [2,3] : [2,3,4])}</div>`;
+    if (ok) return `<p class="small muted">How did that feel?</p><div class="actions">${gradeButtons(w.w, 'p', (D.hint || D.defShown) ? [2,3] : [2,3,4])}</div>`;
     return `<div class="actions" style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn wide" id="again">Continue</button><button class="link" id="mine">I was right, count it</button></div>`;
   });
 }
@@ -489,9 +491,9 @@ function renderSettings(){
   <div class="field"><label><input type="checkbox" id="rm" ${st.remind ? 'checked' : ''} style="width:22px;height:22px;vertical-align:middle;margin-right:8px">Remind me if I haven't practised</label>
     <label for="rh" class="small muted" style="font-weight:400;margin-top:8px">Not before</label>
     <select id="rh">${[7,8,9,10,12,14,16,17,18,19,20,21].map(h => `<option value="${h}">${String(h).padStart(2,'0')}:00</option>`).join('')}</select>
-    <p class="small muted" id="rmnote">Android decides the exact moment (it batches background tasks to save battery), so the reminder arrives some time after this hour, not on the dot. Needs the app installed from Chrome. No reminder if you've already done today's session.</p></div>
+    <p class="small" id="rmstat"></p><p class="small muted" id="rmnote">Android decides the exact moment (it batches background tasks to save battery), so the reminder arrives some time after this hour, not on the dot. Needs the app installed from Chrome. No reminder if you've already done today's session.</p></div>
   <h2>Backup</h2>
-  <p class="small muted">Your progress lives only on this phone. Save a backup file now and then.</p>
+  <p class="small muted">Your progress stays on this phone and is kept when the app updates. A backup protects it if you uninstall the app, clear Chrome's data or change phones. Last backup: <b>${S.lastBackup ? (today() - dayNum(S.lastBackup) === 0 ? 'today' : (today() - dayNum(S.lastBackup)) + ' days ago') : 'never'}</b>.</p>
   <p style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="bk">Save backup</button><label class="btn ghost" for="rs">Restore backup</label><input type="file" id="rs" accept="application/json,.json" hidden></p>
   <h2>About</h2>
   <p class="small muted">Verba ${APP_VERSION} · word bank ${esc(window.DECK_VERSION || '')} · ${words().length} words. Scheduling uses FSRS-4.5. Built on research on retrieval practice, spacing and productive recall.</p>
@@ -501,12 +503,14 @@ function renderSettings(){
   $('#minus').onclick = () => setN(-1); $('#plus').onclick = () => setN(1);
   $('#tg').value = String(st.target); $('#tg').onchange = e => { st.target = +e.target.value; save(); };
   $('#au').onchange = e => { st.audio = e.target.checked; save(); };
+  reminderStatus().then(t => { const el = $('#rmstat'); if (el) el.innerHTML = t; });
   $('#rh').value = String(st.remindHour); $('#rh').onchange = e => { st.remindHour = +e.target.value; save(); syncMeta(); };
   $('#rm').onchange = async e => { const r = await setReminder(e.target.checked); if (!r.ok){ e.target.checked = false; st.remind = false; save(); sheet(`<h3>Reminder not available</h3><p>${esc(r.why)}</p><div class="btns"><button class="btn" data-a="close">OK</button></div>`, () => closeSheet()); } };
   $('#bk').onclick = () => {
     const blob = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' }), a = document.createElement('a');
     const d = new Date(); a.href = URL.createObjectURL(blob); a.download = `verba-backup-${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}.json`;
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    S.lastBackup = Date.now(); save(); setTimeout(renderSettings, 300);
   };
   $('#rs').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -551,8 +555,22 @@ async function syncMeta(){
     const nNew = (window.DECK || []).length + (S.custom || []).length > Object.keys(S.cards).length ? S.settings.newPerDay : 0;
     let doneDay = -1; for (const d in S.days) if (S.days[d].done || S.days[d].reviews || S.days[d].news) doneDay = Math.max(doneDay, +d);
     const c = await caches.open('verba-meta'), old = await c.match('meta').then(r => r ? r.json() : {}).catch(() => ({}));
-    await c.put('meta', new Response(JSON.stringify({ remind: S.settings.remind, hour: S.settings.remindHour, doneDay, due: fc, nNew, notifiedDay: old.notifiedDay || -1 }), { headers: { 'content-type': 'application/json' } }));
+    await c.put('meta', new Response(JSON.stringify({ remind: S.settings.remind, hour: S.settings.remindHour, doneDay, due: fc, nNew, notifiedDay: old.notifiedDay || -1, lastSync: old.lastSync || 0 }), { headers: { 'content-type': 'application/json' } }));
   } catch (e) {}
+}
+async function reminderStatus(){
+  if (!S.settings.remind) return '';
+  const bits = [];
+  try {
+    bits.push('Notifications: <b>' + (('Notification' in window) ? esc(Notification.permission) : 'unsupported') + '</b>');
+    const reg = await navigator.serviceWorker.getRegistration();
+    const tags = reg && reg.periodicSync ? await reg.periodicSync.getTags() : [];
+    bits.push('background check: <b>' + (tags.includes('verba-reminder') ? 'scheduled' : 'not scheduled') + '</b>');
+    const c = await caches.open('verba-meta'), r = await c.match('meta'), m = r ? await r.json() : {};
+    const ago = m.lastSync ? Math.round((Date.now() - m.lastSync) / 36e5) : null;
+    bits.push('last ran: <b>' + (ago == null ? 'never yet' : ago < 1 ? 'within the hour' : ago + ' h ago') + '</b>');
+  } catch (e) {}
+  return bits.join(' · ');
 }
 async function setReminder(on){
   const st = S.settings;
@@ -572,6 +590,7 @@ async function setReminder(on){
 }
 
 /* ---------- boot ---------- */
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-tab]'); if (t){ tab = t.dataset.tab; sess = null; render(); return; }
   const s = e.target.closest('[data-say]'); if (s && !s.closest('#modal')) speak(s.dataset.say);
