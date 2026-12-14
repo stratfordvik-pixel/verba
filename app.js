@@ -2,7 +2,7 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const KEY = 'verba.v1';
 
 /* ---------- FSRS-4.5 ---------- */
@@ -86,7 +86,7 @@ function dayRec(d = today()){ return S.days[d] || (S.days[d] = { news: 0, review
 function cardOf(id){ return S.cards[id]; }
 function introduce(id){
   const t = today();
-  S.cards[id] = { intro: t, exi: 2, m: { s: null, d: null, due: t+1, last: t, reps: 0, lapses: 0 }, p: { s: null, d: null, due: t+1, last: t, reps: 0, lapses: 0 }, used: false };
+  const w = byId(id); S.cards[id] = { intro: t, qi: w && w.q && w.q.length ? 1 : 2, m: { s: null, d: null, due: t+1, last: t, reps: 0, lapses: 0 }, p: { s: null, d: null, due: t+1, last: t, reps: 0, lapses: 0 }, used: false };
   dayRec().news++;
   save();
 }
@@ -100,15 +100,24 @@ function statusOf(id){
   if (mOk) return 'know meaning';
   return 'learning';
 }
-function nextExample(c, w){ const i = (c ? c.exi++ : Math.floor(Math.random()*w.ex.length)) % w.ex.length; return w.ex[i]; }
+/* Practice sentences: the q list (never shown in the word entry) first, then the entry examples.
+   Each card walks through them in turn, so a sentence only repeats after all have been used. */
+function quizPool(w){ return (w.q || []).concat(w.ex); }
+function checkExample(w){ return w.q && w.q.length ? w.q[0] : (w.ex[1] || w.ex[0]); }
+function nextExample(c, w){
+  const pool = quizPool(w);
+  if (!c) return pool[Math.floor(Math.random() * pool.length)];
+  const i = (c.qi || 0) % pool.length; c.qi = i + 1; return pool[i];
+}
 
 /* ---------- session building ---------- */
 function dueCards(t = today()){
   const out = [];
   for (const id in S.cards){
     const c = S.cards[id]; if (c.susp || !byId(id)) continue;
-    if (c.m.due <= t) out.push({ t: 'm', id });
+    // If both are due, ask only the typed card; gradeCard then settles the meaning card.
     if (c.p.due <= t) out.push({ t: 'p', id });
+    else if (c.m.due <= t) out.push({ t: 'm', id });
   }
   return out;
 }
@@ -221,8 +230,18 @@ function gradeCard(id, k, g){
   if (cc.gradedOn === t) return;
   const n = schedule(cc, g, t, S.settings.target, true);
   Object.assign(cc, { s: n.s, d: n.d, last: t, due: t + n.iv, reps: cc.reps + 1, lapses: cc.lapses + (g === 1 ? 1 : 0), gradedOn: t });
+  if (k === 'p') settleMeaning(c, g, t);
   dayRec().reviews++; sess.stats.reviews++; if (g > 1) sess.stats.right++;
   save();
+}
+/* Producing the word from a sentence, without seeing its meaning first, shows you know the meaning too
+   (productive recall is the harder skill), so a due meaning card is counted as reviewed.
+   Otherwise it waits until tomorrow, so the same word never comes up twice in one session. */
+function settleMeaning(c, g, t){
+  const m = c.m; if (m.due > t || m.gradedOn === t) return;
+  const sawMeaning = sess && sess.data && sess.data.defShown;
+  if (g >= 3 && !sawMeaning){ const n = schedule(m, g, t, S.settings.target, true); Object.assign(m, { s: n.s, d: n.d, last: t, due: t + n.iv, reps: m.reps + 1, gradedOn: t }); }
+  else m.due = t + 1;
 }
 function previewIv(id, k, g){ const c = cardOf(id)[k]; if (c.gradedOn === today()) return null; return schedule(c, g, today(), S.settings.target, false).iv; }
 
@@ -286,7 +305,7 @@ function tIntro(task, w){
 /* Typed cloze shared by the same-session check and production reviews. */
 function clozeView(task, w, label, onDone){
   const D = sess.data;
-  if (!D.ex){ const c = cardOf(w.w); D.ex = task.t === 'check' ? (w.ex[1] || w.ex[0]) : nextExample(c, w); if (c) save(); }
+  if (!D.ex){ const c = cardOf(w.w); D.ex = task.t === 'check' ? checkExample(w) : nextExample(c, w); if (c) save(); }
   const form = formIn(D.ex) || w.w, gapped = esc(D.ex).replace(/\{[^}]*\}/, `<span class="gap">${D.hint ? esc(form[0]) + '…' : '?'}</span>`);
   const showDef = D.defShown || D.res;
   $('#view').innerHTML = `<div class="kind">${label}</div>
