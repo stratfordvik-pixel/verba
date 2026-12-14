@@ -1,6 +1,6 @@
 // Verba service worker: keeps the whole app available offline.
 // Bump VERSION on every release so phones fetch the new files.
-const VERSION = 'verba-2026-12-14.1';
+const VERSION = 'verba-2026-12-14.2';
 const FILES = ['./', 'index.html', 'app.js', 'words.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png',
   'fonts/fraunces-latin-600-normal.woff2', 'fonts/public-sans-latin-400-normal.woff2',
