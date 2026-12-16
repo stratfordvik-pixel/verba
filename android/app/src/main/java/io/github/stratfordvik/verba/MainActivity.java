@@ -7,11 +7,14 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
+import android.view.View;
+import android.view.Window;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -33,6 +36,7 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     static final String HOME = "https://stratfordvik-pixel.github.io/verba/";
     private static final int REQ_OPEN = 1, REQ_SAVE = 2, REQ_NOTIFY = 3;
+    private static final int DARK_BG = 0xFF11131A, LIGHT_BG = 0xFFFFFFFF, COBALT = 0xFF1F3FD1;
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
@@ -46,6 +50,8 @@ public class MainActivity extends Activity {
         Reminder.createChannel(this);
 
         web = new WebView(this);
+        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        web.setBackgroundColor(night ? DARK_BG : LIGHT_BG); // no white flash before the page loads
         setContentView(web);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -189,6 +195,22 @@ public class MainActivity extends Activity {
                     pendingBackup = null;
                     js("window.onNativeBackup && window.onNativeBackup(false)");
                 }
+            });
+        }
+
+        /** The page calls this when its colours change (Appearance setting or phone dark mode). */
+        @JavascriptInterface
+        @SuppressWarnings("deprecation")
+        public void setBars(boolean dark) {
+            runOnUiThread(() -> {
+                Window w = getWindow();
+                w.setStatusBarColor(dark ? DARK_BG : COBALT);
+                w.setNavigationBarColor(dark ? DARK_BG : LIGHT_BG);
+                View decor = w.getDecorView();
+                int flags = decor.getSystemUiVisibility();
+                flags = dark ? flags & ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : flags | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                decor.setSystemUiVisibility(flags);
+                web.setBackgroundColor(dark ? DARK_BG : LIGHT_BG);
             });
         }
 

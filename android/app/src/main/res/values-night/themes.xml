@@ -1,0 +1,8 @@
+<resources>
+    <!-- Dark parent: WebView then reports prefers-color-scheme: dark, so "Match phone" follows dark mode. -->
+    <style name="Theme.Verba" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#11131a</item>
+        <item name="android:navigationBarColor">#11131a</item>
+        <item name="android:windowBackground">@color/night_background</item>
+    </style>
+</resources>

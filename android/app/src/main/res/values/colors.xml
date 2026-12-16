@@ -1,3 +1,4 @@
 <resources>
     <color name="icon_background">#1f3fd1</color>
+    <color name="night_background">#11131a</color>
 </resources>

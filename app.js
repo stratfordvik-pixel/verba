@@ -2,7 +2,7 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const KEY = 'verba.v1';
 // Set when running inside the Android app (android/), which adds exact reminders, file saving, audio and copy.
 const NATIVE = window.VerbaNative || null;
@@ -508,6 +508,8 @@ function renderSettings(){
   <div class="field"><label for="tg">How much to remember</label>
     <select id="tg"><option value="0.85">85%: fewer reviews</option><option value="0.9">90%: recommended</option><option value="0.95">95%: many more reviews</option></select>
     <p class="small muted">The scheduler times each review so you'd still recall the word with this probability.</p></div>
+  <div class="field"><label for="th">Appearance</label>
+    <select id="th"><option value="auto">Match phone</option><option value="dark">Dark</option><option value="light">Light</option></select></div>
   <div class="field"><label><input type="checkbox" id="au" ${st.audio ? 'checked' : ''} style="width:22px;height:22px;vertical-align:middle;margin-right:8px">Pronunciation audio</label>
     <p class="small muted">Uses your phone's built-in voice, which works offline.</p></div>
   <h2>Daily reminder</h2>
@@ -527,6 +529,7 @@ function renderSettings(){
   $('#minus').onclick = () => setN(-1); $('#plus').onclick = () => setN(1);
   $('#tg').value = String(st.target); $('#tg').onchange = e => { st.target = +e.target.value; save(); };
   $('#au').onchange = e => { st.audio = e.target.checked; save(); };
+  $('#th').value = st.theme || 'auto'; $('#th').onchange = e => { st.theme = e.target.value; save(); applyTheme(); };
   reminderStatus().then(t => { const el = $('#rmstat'); if (el) el.innerHTML = t; });
   $('#rh').value = String(st.remindHour); $('#rh').onchange = e => { st.remindHour = +e.target.value; save(); syncMeta().then(() => reminderStatus()).then(t => { const el = $('#rmstat'); if (el) el.innerHTML = t; }); };
   $('#rm').onchange = async e => { const r = await setReminder(e.target.checked); if (!r.ok){ e.target.checked = false; st.remind = false; save(); sheet(`<h3>Reminder not available</h3><p>${esc(r.why)}</p><div class="btns"><button class="btn" data-a="close">OK</button></div>`, () => closeSheet()); } };
@@ -630,6 +633,20 @@ async function setReminder(on){
   st.remind = true; save(); await syncMeta(); toast('Reminder on');
   return { ok: true };
 }
+
+/* ---------- appearance ---------- */
+// The colours follow the phone's light/dark setting unless the user picks one. Inside the Android app,
+// the phone's status and navigation bars are coloured to match.
+const darkQuery = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+function applyTheme(){
+  const t = S.settings.theme || 'auto', root = document.documentElement;
+  if (t === 'auto') delete root.dataset.theme; else root.dataset.theme = t;
+  const dark = t === 'dark' || (t === 'auto' && !!(darkQuery && darkQuery.matches));
+  const meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = dark ? '#11131a' : '#1f3fd1';
+  try { if (NATIVE && typeof NATIVE.setBars === 'function') NATIVE.setBars(dark); } catch (e) {}
+}
+if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', applyTheme);
+applyTheme();
 
 /* ---------- boot ---------- */
 // Android back button (called by the app shell): close a sheet, leave a session, or go back to Today.
