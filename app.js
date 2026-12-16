@@ -2,8 +2,11 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const KEY = 'verba.v1';
+// Set when running inside the Android app (android/), which adds exact reminders, file saving, audio and copy.
+const NATIVE = window.VerbaNative || null;
+const APK_URL = 'https://github.com/stratfordvik-pixel/verba/releases/latest/download/verba.apk';
 
 /* ---------- FSRS-4.5 ---------- */
 const W = [0.4872,1.4003,3.7145,13.8206,5.1618,1.2298,0.8975,0.031,1.6474,0.1367,1.0461,2.1072,0.0793,0.3246,1.587,0.2272,2.8755];
@@ -245,8 +248,9 @@ function settleMeaning(c, g, t){
 }
 function previewIv(id, k, g){ const c = cardOf(id)[k]; if (c.gradedOn === today()) return null; return schedule(c, g, today(), S.settings.target, false).iv; }
 
-function sayBtn(w){ return ('speechSynthesis' in window && S.settings.audio) ? `<button type="button" data-say="${esc(w.w)}" aria-label="Hear ${esc(w.w)}">&#9654; Hear it</button>` : ''; }
+function sayBtn(w){ return ((NATIVE || 'speechSynthesis' in window) && S.settings.audio) ? `<button type="button" data-say="${esc(w.w)}" aria-label="Hear ${esc(w.w)}">&#9654; Hear it</button>` : ''; }
 function speak(text){
+  if (NATIVE){ try { NATIVE.speak(text); } catch (e) {} return; }
   try { const u = new SpeechSynthesisUtterance(text); const v = speechSynthesis.getVoices().find(v => /^en(-|_)(US|GB)/i.test(v.lang)); if (v) u.voice = v; u.lang = v ? v.lang : 'en-US'; u.rate = 0.9; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) {}
 }
 function entryHTML(w, opts = {}){
@@ -488,7 +492,7 @@ function renderSentences(){
   const c = $('#copy');
   if (c) c.onclick = async () => {
     const text = 'Please check whether I used these words correctly and naturally, and suggest better phrasing where needed:\n\n' + L.map(s => `- ${s.w}: ${s.text}`).join('\n');
-    try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into your chat with Claude.'); }
+    try { if (NATIVE) NATIVE.copy(text); else await navigator.clipboard.writeText(text); toast('Copied. Paste it into your chat with Claude.'); }
     catch (e) { sheet(`<h3>Copy this text</h3><textarea readonly style="min-height:220px">${esc(text)}</textarea><div class="btns"><button class="btn" data-a="close">Done</button></div>`, () => closeSheet()); }
   };
   document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => confirmSheet('Delete this sentence?', 'Delete', () => { L.splice(+b.dataset.del, 1); save(); renderSentences(); }));
@@ -508,14 +512,15 @@ function renderSettings(){
     <p class="small muted">Uses your phone's built-in voice, which works offline.</p></div>
   <h2>Daily reminder</h2>
   <div class="field"><label><input type="checkbox" id="rm" ${st.remind ? 'checked' : ''} style="width:22px;height:22px;vertical-align:middle;margin-right:8px">Remind me if I haven't practised</label>
-    <label for="rh" class="small muted" style="font-weight:400;margin-top:8px">Not before</label>
+    <label for="rh" class="small muted" style="font-weight:400;margin-top:8px">${NATIVE ? 'At' : 'Not before'}</label>
     <select id="rh">${[7,8,9,10,12,14,16,17,18,19,20,21].map(h => `<option value="${h}">${String(h).padStart(2,'0')}:00</option>`).join('')}</select>
-    <p class="small" id="rmstat"></p><p class="small muted" id="rmnote">Android decides the exact moment (it batches background tasks to save battery), so the reminder arrives some time after this hour, not on the dot. Needs the app installed from Chrome. No reminder if you've already done today's session.</p></div>
+    <p class="small" id="rmstat"></p><p class="small muted" id="rmnote">${NATIVE ? "Arrives at this time every day, unless you've already practised that day." : `Android decides the exact moment (it batches background tasks to save battery), so the reminder arrives some time after this hour, not on the dot. Needs the app installed from Chrome. No reminder if you've already done today's session. For reminders at an exact time, use the <a href="${APK_URL}">Android app</a>.`}</p></div>
   <h2>Backup</h2>
-  <p class="small muted">Your progress stays on this phone and is kept when the app updates. A backup protects it if you uninstall the app, clear Chrome's data or change phones. Last backup: <b>${S.lastBackup ? (today() - dayNum(S.lastBackup) === 0 ? 'today' : (today() - dayNum(S.lastBackup)) + ' days ago') : 'never'}</b>.</p>
+  <p class="small muted">Your progress stays on this phone and is kept when the app updates. A backup protects it if you uninstall the app, ${NATIVE ? '' : "clear Chrome's data "}or change phones, and moves it between the Chrome version and the Android app. Last backup: <b>${S.lastBackup ? (today() - dayNum(S.lastBackup) === 0 ? 'today' : (today() - dayNum(S.lastBackup)) + ' days ago') : 'never'}</b>.</p>
   <p style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="bk">Save backup</button><label class="btn ghost" for="rs">Restore backup</label><input type="file" id="rs" accept="application/json,.json" hidden></p>
   <h2>About</h2>
   <p class="small muted">Verba ${APP_VERSION} · word bank ${esc(window.DECK_VERSION || '')} · ${words().length} words. Scheduling uses FSRS-4.5. Built on research on retrieval practice, spacing and productive recall.</p>
+  ${NATIVE ? '<p class="small muted">Android app. Words and features update automatically from the website.</p>' : `<p class="small muted">On Android? The <a href="${APK_URL}">Android app</a> adds reminders at an exact time.</p>`}
   <p><button class="link" id="upd">Check for updates</button></p>
   <p><button class="btn ghost" id="wipe">Erase all progress</button></p>`;
   const setN = d => { st.newPerDay = Math.max(1, Math.min(15, st.newPerDay + d)); $('#npd').textContent = st.newPerDay; save(); };
@@ -523,9 +528,14 @@ function renderSettings(){
   $('#tg').value = String(st.target); $('#tg').onchange = e => { st.target = +e.target.value; save(); };
   $('#au').onchange = e => { st.audio = e.target.checked; save(); };
   reminderStatus().then(t => { const el = $('#rmstat'); if (el) el.innerHTML = t; });
-  $('#rh').value = String(st.remindHour); $('#rh').onchange = e => { st.remindHour = +e.target.value; save(); syncMeta(); };
+  $('#rh').value = String(st.remindHour); $('#rh').onchange = e => { st.remindHour = +e.target.value; save(); syncMeta().then(() => reminderStatus()).then(t => { const el = $('#rmstat'); if (el) el.innerHTML = t; }); };
   $('#rm').onchange = async e => { const r = await setReminder(e.target.checked); if (!r.ok){ e.target.checked = false; st.remind = false; save(); sheet(`<h3>Reminder not available</h3><p>${esc(r.why)}</p><div class="btns"><button class="btn" data-a="close">OK</button></div>`, () => closeSheet()); } };
   $('#bk').onclick = () => {
+    const d0 = new Date(), name = `verba-backup-${d0.getFullYear()}-${String(d0.getMonth()+1).padStart(2,'0')}-${String(d0.getDate()).padStart(2,'0')}.json`;
+    if (NATIVE){
+      window.onNativeBackup = ok => { if (!ok) return toast('Backup not saved.'); S.lastBackup = Date.now(); save(); toast('Backup saved'); renderSettings(); };
+      return NATIVE.saveBackup(name, JSON.stringify(S, null, 1));
+    }
     const blob = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' }), a = document.createElement('a');
     const d = new Date(); a.href = URL.createObjectURL(blob); a.download = `verba-backup-${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}.json`;
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
@@ -567,18 +577,26 @@ function toast(msg, btn, fn){
 // The page shares a small summary with the service worker, which shows the reminder when Android runs a periodic background sync.
 async function syncMeta(){
   try {
-    if (!('caches' in window)) return;
     const t = today(), fc = {};
     for (let i = 0; i < 14; i++) fc[t+i] = 0;
     for (const id in S.cards){ const c = S.cards[id]; if (c.susp) continue; for (const k of ['m','p']){ const d = Math.max(t, c[k].due); if (d in fc) fc[d]++; } }
     const nNew = (window.DECK || []).length + (S.custom || []).length > Object.keys(S.cards).length ? S.settings.newPerDay : 0;
     let doneDay = -1; for (const d in S.days) if (S.days[d].done || S.days[d].reviews || S.days[d].news) doneDay = Math.max(doneDay, +d);
+    if (NATIVE){ try { NATIVE.sync(JSON.stringify({ remind: S.settings.remind, hour: S.settings.remindHour, doneDay, due: fc, nNew, syncDay: t })); } catch (e) {} }
+    if (!('caches' in window)) return;
     const c = await caches.open('verba-meta'), old = await c.match('meta').then(r => r ? r.json() : {}).catch(() => ({}));
     await c.put('meta', new Response(JSON.stringify({ remind: S.settings.remind, hour: S.settings.remindHour, doneDay, due: fc, nNew, notifiedDay: old.notifiedDay || -1, lastSync: old.lastSync || 0 }), { headers: { 'content-type': 'application/json' } }));
   } catch (e) {}
 }
 async function reminderStatus(){
   if (!S.settings.remind) return '';
+  if (NATIVE){
+    try {
+      const s = JSON.parse(NATIVE.status()), when = s.next ? new Date(s.next) : null;
+      if (!s.notifications) return 'Notifications are <b>blocked</b> for Verba. <button class="link" onclick="VerbaNative.openNotificationSettings()">Allow them</button>';
+      return 'Next reminder: <b>' + (when ? when.toLocaleDateString(undefined, { weekday: 'short' }) + ' ' + String(when.getHours()).padStart(2, '0') + ':00' : 'not set') + '</b>' + (s.lastShown ? ' · last shown ' + esc(new Date(s.lastShown).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })) : '');
+    } catch (e) { return ''; }
+  }
   const bits = [];
   try {
     bits.push('Notifications: <b>' + (('Notification' in window) ? esc(Notification.permission) : 'unsupported') + '</b>');
@@ -593,6 +611,11 @@ async function reminderStatus(){
 }
 async function setReminder(on){
   const st = S.settings;
+  if (NATIVE){
+    st.remind = on; save(); await syncMeta();
+    if (on){ window.onNativePermission = () => { if (tab === 'settings' && !sess) renderSettings(); }; NATIVE.requestNotifications(); toast('Reminder on'); }
+    return { ok: true };
+  }
   if (!on){ st.remind = false; save(); syncMeta(); try { const r = await navigator.serviceWorker.getRegistration(); if (r && r.periodicSync) await r.periodicSync.unregister('verba-reminder'); } catch (e) {} return { ok: true }; }
   if (!('serviceWorker' in navigator) || !('Notification' in window)) return { ok: false, why: 'This browser does not support notifications. Install the app from Chrome on Android.' };
   const reg = await navigator.serviceWorker.getRegistration();
@@ -609,6 +632,13 @@ async function setReminder(on){
 }
 
 /* ---------- boot ---------- */
+// Android back button (called by the app shell): close a sheet, leave a session, or go back to Today.
+window.verbaBack = () => {
+  if ($('#modal').innerHTML){ closeSheet(); return true; }
+  if (sess){ confirmSheet('Leave this session? Your answers so far are saved.', 'Leave', () => { save(); sess = null; render(); }); return true; }
+  if (tab !== 'home'){ tab = 'home'; render(); return true; }
+  return false;
+};
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-tab]'); if (t){ tab = t.dataset.tab; sess = null; render(); return; }
