@@ -1,0 +1,76 @@
+name: Android app
+
+# Builds the Android shell (android/) and publishes it as verba.apk on the Releases page.
+# The words and exercises are loaded from the website, so this only needs to run when android/ changes.
+on:
+  push:
+    branches: [main]
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: android
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      KEY_PASSWORD: ${{ secrets.VERBA_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      # The signing key must stay the same forever, or Android refuses to install updates over the app.
+      # It is created on the first run, encrypted with the VERBA_KEY_PASSWORD secret and committed;
+      # later runs decrypt it. Without the secret, the app is only test-built.
+      - name: Signing key
+        if: env.KEY_PASSWORD != ''
+        run: |
+          KS="$RUNNER_TEMP/verba.keystore"
+          ENC=android/signing/verba.keystore.enc
+          if [ -f "$ENC" ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$ENC" -out "$KS" -pass env:KEY_PASSWORD
+          else
+            keytool -genkeypair -keystore "$KS" -storetype PKCS12 -alias verba -keyalg RSA -keysize 4096 \
+              -validity 36500 -storepass "$KEY_PASSWORD" -keypass "$KEY_PASSWORD" -dname "CN=Verba"
+            mkdir -p android/signing
+            openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -in "$KS" -out "$ENC" -pass env:KEY_PASSWORD
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add "$ENC"
+            git commit -m "Add encrypted signing key for the Android app"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
+          echo "VERBA_KEYSTORE=$KS" >> "$GITHUB_ENV"
+
+      - name: Build
+        working-directory: android
+        run: |
+          if [ -n "$KEY_PASSWORD" ]; then
+            gradle assembleRelease --no-daemon --stacktrace
+          else
+            gradle assembleDebug --no-daemon --stacktrace
+            echo "::warning::Test build only. Add the VERBA_KEY_PASSWORD secret to publish the app."
+          fi
+
+      - name: Publish
+        if: env.KEY_PASSWORD != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk verba.apk
+          gh release create "android-${{ github.run_number }}" verba.apk \
+            --title "Verba for Android (build ${{ github.run_number }})" \
+            --notes "Open this page on your Android phone and tap verba.apk to download and install it." \
+            --latest

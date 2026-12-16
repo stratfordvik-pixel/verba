@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application'
+}
+
+// GitHub Actions numbers each build; Android needs a higher versionCode for every update.
+def buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as Integer
+
+android {
+    namespace 'io.github.stratfordvik.verba'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'io.github.stratfordvik.verba'
+        minSdk 26
+        targetSdk 34
+        versionCode buildNumber
+        versionName "1.0.${buildNumber}"
+    }
+
+    signingConfigs {
+        release {
+            // The workflow decrypts the key to this path; see .github/workflows/android.yml.
+            storeFile file(System.getenv("VERBA_KEYSTORE") ?: "missing.keystore")
+            storePassword System.getenv("KEY_PASSWORD")
+            keyAlias "verba"
+            keyPassword System.getenv("KEY_PASSWORD")
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}

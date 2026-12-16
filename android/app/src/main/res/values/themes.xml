@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.Verba" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#1f3fd1</item>
+        <item name="android:navigationBarColor">#ffffff</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowBackground">@android:color/white</item>
+    </style>
+</resources>
