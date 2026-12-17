@@ -2,7 +2,7 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const KEY = 'verba.v1';
 // Set when running inside the Android app (android/), which adds exact reminders, file saving, audio and copy.
 const NATIVE = window.VerbaNative || null;
@@ -259,6 +259,7 @@ function entryHTML(w, opts = {}){
     ${opts.head ? `<div class="word">${esc(w.w)}</div>` : ''}
     <div class="say"><span>${esc(w.pos || '')}${w.say ? ' · ' + esc(w.say) : ''}</span>${sayBtn(w)}</div>
     <div class="def">${esc(w.def)}</div>
+    ${w.syn && w.syn.length ? `<div class="syn"><b>Synonyms</b> ${w.syn.map(esc).join(' · ')}</div>` : ''}
     <ul>${w.ex.map(e => `<li>${hl(e)}</li>`).join('')}</ul>
     ${w.col && w.col.length ? `<div class="note"><b>Often used with</b></div><div class="chips">${w.col.map(c => `<span>${esc(c)}</span>`).join('')}</div>` : ''}
     ${w.tone ? `<div class="note"><b>Tone and usage</b>${esc(w.tone)}</div>` : ''}
@@ -310,21 +311,23 @@ function tIntro(task, w){
 function clozeView(task, w, label, onDone){
   const D = sess.data;
   if (!D.ex){ const c = cardOf(w.w); D.ex = task.t === 'check' ? checkExample(w) : nextExample(c, w); if (c) save(); }
-  const form = formIn(D.ex) || w.w, gapped = esc(D.ex).replace(/\{[^}]*\}/, `<span class="gap">${D.hint ? esc(form[0]) + '…' : '?'}</span>`);
+  const form = formIn(D.ex) || w.w, shown = form.slice(0, D.hint || 0);
+  const maxHint = Math.min(2, Math.max(1, form.length - 2)); // always leave at least 2 letters to recall
+  const gapped = esc(D.ex).replace(/\{[^}]*\}/, `<span class="gap">${shown ? esc(shown) + '…' : '?'}</span>`);
   const showDef = D.defShown || D.res;
   $('#view').innerHTML = `<div class="kind">${label}</div>
     <div class="ctx">${gapped}</div>
-    <p class="small muted" style="margin-top:-6px">${esc(w.pos || 'word')} · ${form.length} letters${D.hint ? ', starts with "' + esc(form[0]) + '"' : ''}</p>
+    <p class="small muted" style="margin-top:-6px">${esc(w.pos || 'word')} · ${form.length} letters${shown ? ', starts with "' + esc(shown) + '"' : ''}</p>
     ${showDef && !D.res ? `<div class="card"><span class="small muted">Meaning</span><div class="def" style="margin:2px 0 0">${esc(w.def)}</div></div>` : ''}
     <form id="f" autocomplete="off"><input type="text" id="ans" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="Type the missing word" aria-label="Your answer" ${D.res ? 'disabled' : ''} value="${esc(D.val || '')}"></form>
-    ${D.res ? '' : `<div class="actions" style="display:flex;gap:10px"><button class="btn ghost" id="hint" ${D.hint ? 'disabled' : ''}>${D.defShown ? 'First letter' : 'Show meaning'}</button><button class="btn" style="flex:1" id="chk">Check</button></div>`}
+    ${D.res ? '' : `<div class="actions" style="display:flex;gap:10px"><button class="btn ghost" id="hint" ${(D.hint || 0) >= maxHint ? 'disabled' : ''}>${!D.defShown ? 'Show meaning' : (D.hint || 0) === 0 ? 'First letter' : 'First 2 letters'}</button><button class="btn" style="flex:1" id="chk">Check</button></div>`}
     <div id="out"></div>`;
   const inp = $('#ans');
   if (!D.res){
     setTimeout(() => inp.focus(), 50);
     const go = e => { e && e.preventDefault(); D.val = inp.value; D.res = checkAnswer(inp.value, form, w.w); renderSession(); };
     $('#f').onsubmit = go; $('#chk').onclick = go;
-    $('#hint').onclick = () => { if (D.defShown) D.hint = true; else D.defShown = true; D.val = inp.value; renderSession(); };
+    $('#hint').onclick = () => { if (D.defShown) D.hint = Math.min(maxHint, (D.hint || 0) + 1); else D.defShown = true; D.val = inp.value; renderSession(); };
     return;
   }
   const ok = D.res !== 'wrong';
