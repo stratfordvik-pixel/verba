@@ -2,7 +2,7 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const KEY = 'verba.v1';
 // Set when running inside the Android app (android/), which adds exact reminders, file saving, audio and copy.
 const NATIVE = window.VerbaNative || null;
@@ -47,6 +47,24 @@ const fmtIv = n => n < 1 ? 'today' : n === 1 ? '1 day' : n < 31 ? n + ' days' : 
 const plain = s => s.replace(/[{}]/g, '');
 const hl = s => esc(s).replace(/\{([^}]*)\}/g, '<mark>$1</mark>');
 const formIn = s => (s.match(/\{([^}]*)\}/) || [, ''])[1];
+/* Lines up a misspelled answer with the right spelling: wrong or extra letters are marked in what
+   was typed, and the letters to fix are marked in the correct spelling. */
+function spellHTML(typed, target){
+  const a = typed.trim(), b = target, A = a.toLowerCase(), B = b.toLowerCase(), m = a.length, n = b.length;
+  const d = Array.from({ length: m + 1 }, (_, i) => Array.from({ length: n + 1 }, (_, j) => i === 0 ? j : j === 0 ? i : 0));
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
+    d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (A[i-1] === B[j-1] ? 0 : 1));
+  const top = [], bot = []; let i = m, j = n;
+  while (i > 0 || j > 0){
+    if (i > 0 && j > 0 && d[i][j] === d[i-1][j-1] + (A[i-1] === B[j-1] ? 0 : 1)){
+      const bad = A[i-1] !== B[j-1];
+      top.unshift(bad ? `<span class="x">${esc(a[i-1])}</span>` : esc(a[i-1]));
+      bot.unshift(bad ? `<span class="f">${esc(b[j-1])}</span>` : esc(b[j-1])); i--; j--;
+    } else if (i > 0 && d[i][j] === d[i-1][j] + 1){ top.unshift(`<span class="x extra">${esc(a[i-1])}</span>`); i--; }
+    else { top.unshift('<span class="x gap">‸</span>'); bot.unshift(`<span class="f">${esc(b[j-1])}</span>`); j--; }
+  }
+  return `<div class="spell"><div><span class="lbl">You wrote</span><span class="sp">${top.join('')}</span></div><div><span class="lbl">Spelling</span><span class="sp">${bot.join('')}</span></div></div>`;
+}
 function lev(a, b){ // edit distance where swapping two neighbouring letters counts as one typo
   const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
   const d = Array.from({length: m+1}, (_, i) => [i].concat(Array(n).fill(0)));
@@ -331,8 +349,9 @@ function clozeView(task, w, label, onDone){
     return;
   }
   const ok = D.res !== 'wrong';
-  const msg = { exact: 'Correct!', form: `Right word. In this sentence the form is "${esc(form)}".`, typo: `Almost: it's spelled "${esc(form)}". Counted as correct.`, wrong: `The answer is "${esc(form)}".` }[D.res];
-  $('#out').innerHTML = `<div class="fb ${ok ? 'ok' : 'no'}">${msg}</div>${onDone(ok)}`;
+  const msg = { exact: 'Correct!', form: `Right word. In this sentence the form is "${esc(form)}".`, typo: 'Almost! Counted as correct. Check the spelling:', wrong: `The answer is "${esc(form)}".` }[D.res];
+  const spellTarget = lev(norm(D.val || ''), norm(form)) <= lev(norm(D.val || ''), norm(w.w)) ? form : w.w;
+  $('#out').innerHTML = `<div class="fb ${ok ? 'ok' : 'no'}">${msg}</div>${D.res === 'typo' ? spellHTML(D.val || '', spellTarget) : ''}${onDone(ok)}`;
   $('#out').insertAdjacentHTML('beforeend', `<div class="ctx">${hl(D.ex)}</div>` + entryHTML(w, { head: false }));
   bindOut(task, w, ok);
 }
