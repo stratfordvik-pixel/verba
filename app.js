@@ -2,7 +2,7 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const KEY = 'verba.v1';
 // Set when running inside the Android app (android/), which adds exact reminders, file saving, audio and copy.
 const NATIVE = window.VerbaNative || null;
@@ -332,6 +332,7 @@ function clozeView(task, w, label, onDone){
   const form = formIn(D.ex) || w.w, shown = form.slice(0, D.hint || 0);
   const maxHint = Math.min(2, Math.max(1, form.length - 2)); // always leave at least 2 letters to recall
   const gapped = esc(D.ex).replace(/\{[^}]*\}/, `<span class="gap">${shown ? esc(shown) + '…' : '?'}</span>`);
+  if (!D.t0) D.t0 = Date.now();
   const showDef = D.defShown || D.res;
   $('#view').innerHTML = `<div class="kind">${label}</div>
     <div class="ctx">${gapped}</div>
@@ -343,7 +344,7 @@ function clozeView(task, w, label, onDone){
   const inp = $('#ans');
   if (!D.res){
     setTimeout(() => inp.focus(), 50);
-    const go = e => { e && e.preventDefault(); D.val = inp.value; D.res = checkAnswer(inp.value, form, w.w); renderSession(); };
+    const go = e => { e && e.preventDefault(); D.val = inp.value; D.ms = Date.now() - D.t0; D.res = checkAnswer(inp.value, form, w.w); renderSession(); };
     $('#f').onsubmit = go; $('#chk').onclick = go;
     $('#hint').onclick = () => { if (D.defShown) D.hint = Math.min(maxHint, (D.hint || 0) + 1); else D.defShown = true; D.val = inp.value; renderSession(); };
     return;
@@ -374,9 +375,28 @@ function bindGrades(task, k){
   });
 }
 
+function meaningOptions(w){
+  const near = (w.near || []).filter(n => S.cards[n]).map(byId).filter(Boolean); // look-alikes make it a real test
+  return shuffle([w].concat(near.slice(0, 2), distractors(w, 3).filter(x => !near.includes(x))).slice(0, 4));
+}
 function tMeaning(task, w){
   const D = sess.data, c = cardOf(w.w);
   if (!D.ex){ D.ex = nextExample(c, w); save(); }
+  if (autoGrading()){
+    if (!D.opts) D.opts = shuffle(meaningOptions(w));
+    const picked = D.pick != null, right = picked && D.opts[D.pick] && D.opts[D.pick].w === w.w, g = right ? 3 : 1;
+    $('#view').innerHTML = `<div class="kind">${task.again ? 'Once more' : 'What does it mean?'}</div>
+      <div class="word">${esc(w.w)}</div>
+      <div class="ctx">${hl(D.ex)}</div>
+      ${!D.shown ? `<p class="small muted">Say the meaning to yourself first, then pick it.</p><div class="actions"><button class="btn wide" id="show">Show options</button></div>`
+      : `<div class="opts">${D.opts.map((o, i) => `<button class="opt ${picked ? (o.w === w.w ? 'right' : i === D.pick ? 'wrong' : '') : ''}" data-i="${i}" ${picked ? 'disabled' : ''}>${esc(o.def)}</button>`).join('')}
+        ${picked ? '' : '<button class="opt" data-i="-1">I don\'t know</button>'}</div>
+        ${picked ? `<div class="fb ${right ? 'ok">Right.' : 'no">Not this time.'}</div>${autoNext(w.w, 'm', g)}<div class="actions"><button class="btn wide" id="next">Continue</button></div>${entryHTML(w)}` : ''}`}`;
+    if (!D.shown) $('#show').onclick = () => { D.shown = true; renderSession(); };
+    document.querySelectorAll('.opt[data-i]').forEach(b => b.onclick = () => { D.pick = +b.dataset.i; renderSession(); });
+    const n = $('#next'); if (n) n.onclick = () => { snap(); gradeCard(w.w, 'm', g); if (g === 1 && (task.again || 0) < 3) requeue(task); advance(); };
+    return;
+  }
   $('#view').innerHTML = `<div class="kind">${task.again ? 'Once more' : 'What does it mean?'}</div>
     <div class="word">${esc(w.w)}</div>
     <div class="ctx">${hl(D.ex)}</div>
@@ -386,14 +406,31 @@ function tMeaning(task, w){
   else bindGrades(task, 'm');
 }
 
+/* Automatic grading (default). Instead of asking how an answer felt, the grade comes from what happened:
+   wrong = Again; right with a hint or a spelling slip = Hard; right = Good; right, exact and quick on a word
+   already reviewed before = Easy. FSRS then sets the next review from this and the word's whole history. */
+const autoGrading = () => !S.settings.selfGrade;
+function autoGradeTyped(w, D){
+  if (D.res === 'wrong') return 1;
+  if (D.defShown || D.hint || D.res === 'typo') return 2;
+  const plain = (D.ex || '').replace(/[{}]/g, ''), form = formIn(D.ex) || w.w, c = cardOf(w.w);
+  const quick = D.ms != null && D.ms <= 3000 + 60 * plain.length + 300 * form.length;
+  return (D.res === 'exact' && quick && c && c.p.reps >= 2) ? 4 : 3;
+}
+function autoNext(id, k, g, why){
+  const iv = previewIv(id, k, g); why = why || { 1: 'Missed', 2: 'Recalled with some help', 3: 'Recalled', 4: 'Recalled quickly' }[g];
+  return `<p class="small muted">${why}. ${iv == null ? 'Already reviewed today.' : 'Next review ' + (iv <= 1 ? 'tomorrow' : 'in ' + fmtIv(iv)) + '.'}</p>`;
+}
 function tProduce(task, w){
   bindOut = (task, w, ok) => {
+    if (ok && autoGrading()){ $('#next').onclick = () => { snap(); gradeCard(w.w, 'p', autoGradeTyped(w, sess.data)); advance(); }; return; }
     if (ok) return bindGrades(task, 'p');
     $('#again').onclick = () => { snap(); gradeCard(w.w, 'p', 1); if ((task.again || 0) < 3) requeue(task); advance(); };
     $('#mine').onclick = () => { snap(); gradeCard(w.w, 'p', 3); advance(); };
   };
   clozeView(task, w, task.again ? 'Once more · type the word' : 'Type the word', ok => {
     const D = sess.data;
+    if (ok && autoGrading()) return autoNext(w.w, 'p', autoGradeTyped(w, D), D.res === 'typo' && !D.defShown && !D.hint ? 'Recalled, with a spelling slip' : null) + `<div class="actions"><button class="btn wide" id="next">Continue</button></div>`;
     if (ok) return `<p class="small muted">How did that feel?</p><div class="actions">${gradeButtons(w.w, 'p', (D.hint || D.defShown) ? [2,3] : [2,3,4])}</div>`;
     return `<div class="actions" style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn wide" id="again">Continue</button><button class="link" id="mine">I was right, count it</button></div>`;
   });
@@ -530,6 +567,9 @@ function renderSettings(){
   <div class="field"><label for="tg">How much to remember</label>
     <select id="tg"><option value="0.85">85%: fewer reviews</option><option value="0.9">90%: recommended</option><option value="0.95">95%: many more reviews</option></select>
     <p class="small muted">The scheduler times each review so you'd still recall the word with this probability.</p></div>
+  <div class="field"><label for="gr">Grading</label>
+    <select id="gr"><option value="auto">Automatic: from your answers</option><option value="self">I'll rate each answer myself</option></select>
+    <p class="small muted">Automatic: a wrong answer brings the word back soon; needing a hint or a spelling slip, a bit sooner; a quick exact answer, later.</p></div>
   <div class="field"><label for="th">Appearance</label>
     <select id="th"><option value="auto">Match phone</option><option value="dark">Dark</option><option value="light">Light</option></select></div>
   <div class="field"><label><input type="checkbox" id="au" ${st.audio ? 'checked' : ''} style="width:22px;height:22px;vertical-align:middle;margin-right:8px">Pronunciation audio</label>
@@ -551,6 +591,7 @@ function renderSettings(){
   $('#minus').onclick = () => setN(-1); $('#plus').onclick = () => setN(1);
   $('#tg').value = String(st.target); $('#tg').onchange = e => { st.target = +e.target.value; save(); };
   $('#au').onchange = e => { st.audio = e.target.checked; save(); };
+  $('#gr').value = st.selfGrade ? 'self' : 'auto'; $('#gr').onchange = e => { st.selfGrade = e.target.value === 'self'; save(); };
   $('#th').value = st.theme || 'auto'; $('#th').onchange = e => { st.theme = e.target.value; save(); applyTheme(); };
   reminderStatus().then(t => { const el = $('#rmstat'); if (el) el.innerHTML = t; });
   $('#rh').value = String(st.remindHour); $('#rh').onchange = e => { st.remindHour = +e.target.value; save(); syncMeta().then(() => reminderStatus()).then(t => { const el = $('#rmstat'); if (el) el.innerHTML = t; }); };
