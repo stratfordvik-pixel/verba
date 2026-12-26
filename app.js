@@ -2,7 +2,7 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 const KEY = 'verba.v1';
 // Set when running inside the Android app (android/), which adds exact reminders, file saving, audio and copy.
 const NATIVE = window.VerbaNative || null;
@@ -333,11 +333,12 @@ function clozeView(task, w, label, onDone){
   const maxHint = Math.min(2, Math.max(1, form.length - 2)); // always leave at least 2 letters to recall
   const gapped = esc(D.ex).replace(/\{[^}]*\}/, `<span class="gap">${shown ? esc(shown) + '…' : '?'}</span>`);
   if (!D.t0) D.t0 = Date.now();
+  if (D.defShown && !D.cue){ D.cue = cueDef(w, cardOf(w.w)); save(); }
   const showDef = D.defShown || D.res;
   $('#view').innerHTML = `<div class="kind">${label}</div>
     <div class="ctx">${gapped}</div>
     <p class="small muted" style="margin-top:-6px">${esc(w.pos || 'word')} · ${form.length} letters${shown ? ', starts with "' + esc(shown) + '"' : ''}</p>
-    ${showDef && !D.res ? `<div class="card"><span class="small muted">Meaning</span><div class="def" style="margin:2px 0 0">${esc(w.def)}</div></div>` : ''}
+    ${showDef && !D.res ? `<div class="card"><span class="small muted">Meaning</span><div class="def" style="margin:2px 0 0">${esc(D.cue || w.def)}</div></div>` : ''}
     <form id="f" autocomplete="off"><input type="text" id="ans" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="Type the missing word" aria-label="Your answer" ${D.res ? 'disabled' : ''} value="${esc(D.val || '')}"></form>
     ${D.res ? '' : `<div class="actions" style="display:flex;gap:10px"><button class="btn ghost" id="hint" ${(D.hint || 0) >= maxHint ? 'disabled' : ''}>${!D.defShown ? 'Show meaning' : (D.hint || 0) === 0 ? 'First letter' : 'First 2 letters'}</button><button class="btn" style="flex:1" id="chk">Check</button></div>`}
     <div id="out"></div>`;
@@ -375,6 +376,13 @@ function bindGrades(task, k){
   });
 }
 
+/* Quizzes show a reworded definition (w.alt), rotating per word, so you recall the meaning rather than
+   recognise familiar wording. The word card keeps the main definition. */
+function cueDef(w, c){
+  if (!w.alt || !w.alt.length) return w.def;
+  if (!c) return w.alt[Math.floor(Math.random() * w.alt.length)];
+  const i = (c.di || 0) % w.alt.length; c.di = i + 1; return w.alt[i];
+}
 function meaningOptions(w){
   const near = (w.near || []).filter(n => S.cards[n]).map(byId).filter(Boolean); // look-alikes make it a real test
   return shuffle([w].concat(near.slice(0, 2), distractors(w, 3).filter(x => !near.includes(x))).slice(0, 4));
@@ -383,13 +391,13 @@ function tMeaning(task, w){
   const D = sess.data, c = cardOf(w.w);
   if (!D.ex){ D.ex = nextExample(c, w); save(); }
   if (autoGrading()){
-    if (!D.opts) D.opts = shuffle(meaningOptions(w));
+    if (!D.opts){ D.opts = shuffle(meaningOptions(w)); D.optText = D.opts.map(o => o.w === w.w ? cueDef(w, c) : cueDef(o)); save(); }
     const picked = D.pick != null, right = picked && D.opts[D.pick] && D.opts[D.pick].w === w.w, g = right ? 3 : 1;
     $('#view').innerHTML = `<div class="kind">${task.again ? 'Once more' : 'What does it mean?'}</div>
       <div class="word">${esc(w.w)}</div>
       <div class="ctx">${hl(D.ex)}</div>
       ${!D.shown ? `<p class="small muted">Say the meaning to yourself first, then pick it.</p><div class="actions"><button class="btn wide" id="show">Show options</button></div>`
-      : `<div class="opts">${D.opts.map((o, i) => `<button class="opt ${picked ? (o.w === w.w ? 'right' : i === D.pick ? 'wrong' : '') : ''}" data-i="${i}" ${picked ? 'disabled' : ''}>${esc(o.def)}</button>`).join('')}
+      : `<div class="opts">${D.opts.map((o, i) => `<button class="opt ${picked ? (o.w === w.w ? 'right' : i === D.pick ? 'wrong' : '') : ''}" data-i="${i}" ${picked ? 'disabled' : ''}>${esc(D.optText[i])}</button>`).join('')}
         ${picked ? '' : '<button class="opt" data-i="-1">I don\'t know</button>'}</div>
         ${picked ? `<div class="fb ${right ? 'ok">Right.' : 'no">Not this time.'}</div>${autoNext(w.w, 'm', g)}<div class="actions"><button class="btn wide" id="next">Continue</button></div>${entryHTML(w)}` : ''}`}`;
     if (!D.shown) $('#show').onclick = () => { D.shown = true; renderSession(); };
