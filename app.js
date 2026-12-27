@@ -2,7 +2,7 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '2.0.0';
 const KEY = 'verba.v1';
 // Set when running inside the Android app (android/), which adds exact reminders, file saving, audio and copy.
 const NATIVE = window.VerbaNative || null;
@@ -165,7 +165,79 @@ function buildQueue(extraNew = 0){
   const q = reviews.concat(news.map(w => ({ t: 'intro', id: w.w })), news.map(w => ({ t: 'check', id: w.w, tries: 0 })));
   const useCand = Object.keys(S.cards).find(id => { const c = S.cards[id]; return !c.used && !c.susp && !c.known && byId(id) && c.p.reps - c.p.lapses >= 3 && (c.p.s || 0) >= 7; });
   if (useCand) q.push({ t: 'use', id: useCand });
+  const ups = pickUpgrades(new Set(q.map(x => x.id)));
+  // Spread through the reviews; with no reviews, after the new words.
+  ups.forEach((u, k) => { const at = reviews.length ? Math.round((k + 1) * reviews.length / (ups.length + 1)) + k : q.length; q.splice(at, 0, { t: 'upg', u }); });
   return q;
+}
+
+/* ---------- upgrade exercises ----------
+   A plain sentence with a phrase to replace by a stronger word. Ungraded practice in producing words in
+   new contexts; it prefers sentences whose answers are words you are learning, so it doubles as recall. */
+const UPG = () => window.UPGRADES || [];
+const UPG_STOP = new Set(['a','an','the','to','my','with','much','by','at','of','up','her','his','about','voters','like','on']);
+function upgParts(u){ const m = u.s.match(/^(.*)\[(.*)\](.*)$/); return m ? [m[1], m[2], m[3]] : [u.s, '', '']; }
+function upgKeys(ans){ return norm(ans).split(/\s+/).filter(x => x && !UPG_STOP.has(x)); }
+const stem = x => x.replace(/(ing|ed|es|s|e|ly)$/, '');
+function wordLike(t, k){
+  if (t === k) return true;
+  const tol = k.length >= 8 ? 2 : k.length >= 5 ? 1 : 0, st = stem(t), sk = stem(k);
+  if (lev(t, k) <= tol || st === sk) return true;
+  if (t.startsWith(k) && t.length - k.length <= 3) return true;
+  return sk.length >= 4 && lev(st, sk) <= tol;
+}
+function upgMatch(u, input){
+  const typed = norm(input).split(/\s+/).filter(Boolean);
+  return u.a.findIndex(ans => { const ks = upgKeys(ans); return ks.length && ks.every(k => typed.some(t => wordLike(t, k))); });
+}
+function upgDeck(ans){
+  const n = norm(ans), parts = n.split(/\s+/);
+  return (window.DECK || []).find(w => { const h = norm(w.w); return h.includes(' ') ? n.includes(h) : parts.some(x => x === h || stem(x) === stem(h)); });
+}
+function upgFill(pre, txt, post){ return pre ? pre + txt + post : txt.charAt(0).toUpperCase() + txt.slice(1) + post; }
+function pickUpgrades(skip){
+  skip = skip || new Set(dueCards().map(x => x.id).concat(pickNew(newLeftToday()).map(w => w.w)));
+  const per = S.settings.upgPerDay == null ? 2 : S.settings.upgPerDay, t = today();
+  const U = S.upg || (S.upg = { seen: {}, day: 0, n: 0 });
+  const need = per - (U.day === t ? U.n : 0);
+  if (need <= 0 || !UPG().length) return [];
+  const rel = u => u.a.some(a => { const w = upgDeck(a), c = w && S.cards[w.w]; return c && !c.susp; });
+  // Skip sentences whose answer is a word due or new in this session: they would give the answer away.
+  const cands = UPG().map((u, i) => ({ i, u, seen: U.seen[u.s] != null ? U.seen[u.s] : -1e9, rel: rel(u), r: Math.random() }))
+    .filter(c => !c.u.a.some(a => { const w = upgDeck(a); return w && skip.has(w.w); }));
+  let pool = cands.filter(c => t - c.seen >= 21); if (!pool.length) pool = cands;
+  pool.sort((x, y) => (y.rel - x.rel) || (x.seen - y.seen) || (x.r - y.r));
+  return pool.slice(0, need).map(c => c.i);
+}
+function tUpgrade(task){
+  const D = sess.data, u = UPG()[task.u];
+  if (!u) return advance();
+  const [pre, span, post] = upgParts(u), done = D.done;
+  const hit = done && D.ans ? upgMatch(u, D.ans) : -1;
+  const ideas = u.a.map((a, i) => { const w = upgDeck(a), c = w && S.cards[w.w];
+    return `<li${i === hit ? ' class="hit"' : ''}><b>${esc(a)}</b>${w ? ` <span class="muted small">· ${esc(w.def)}</span>${c ? ' <span class="tag ok">your word</span>' : ''}` : ''}</li>`; }).join('');
+  $('#view').innerHTML = `<div class="kind">Upgrade it</div>
+    <p class="small muted">Swap the highlighted words for one sharper, more precise word or phrase.</p>
+    <div class="ctx">${esc(pre)}<mark class="up">${esc(span)}</mark>${esc(post)}</div>
+    ${done ? `
+      ${D.ans ? (hit >= 0 ? `<div class="fb ok">Nice, that works.</div>` : `<div class="fb">Not one of my suggestions. It may still work: compare below.</div>`)
+        + `<div class="card small"><b>Yours:</b> ${esc(upgFill(pre, D.ans, post))}</div>` : ''}
+      <div class="card"><b>Stronger options</b><ul class="ideas">${ideas}</ul>
+        <p class="small" style="margin:8px 0 0"><b>For example:</b> ${esc(upgFill(pre, u.a[hit >= 0 ? hit : 0], post))}</p>
+        ${u.m ? `<p class="small" style="margin:6px 0 0"><b>Going further:</b> ${esc(u.m)}</p>` : ''}</div>
+      <div class="actions" style="display:flex;gap:10px;flex-wrap:wrap">${D.ans && hit < 0 ? '<button class="btn ghost" id="keep">Save for feedback</button>' : ''}<button class="btn" style="flex:1" id="next">Continue</button></div>`
+    : `<input type="text" id="ans" placeholder="Your word or phrase" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(D.typed || '')}">
+      <div class="actions" style="display:flex;gap:10px"><button class="btn ghost" id="ideas">Show options</button><button class="btn" style="flex:1" id="chk">Check</button></div>`}`;
+  if (!done){
+    const a = $('#ans'); a.oninput = () => { D.typed = a.value; };
+    const check = () => { const v = a.value.trim(); if (!v){ a.focus(); return; } D.ans = v; D.done = true; renderSession(); };
+    $('#chk').onclick = check; a.onkeydown = e => { if (e.key === 'Enter') check(); };
+    $('#ideas').onclick = () => { D.done = true; renderSession(); };
+  } else {
+    const finish = () => { snap(); const U = S.upg, t = today(); if (U.day !== t){ U.day = t; U.n = 0; } U.n++; U.seen[u.s] = t; save(); advance(); };
+    $('#next').onclick = finish;
+    const k = $('#keep'); if (k) k.onclick = () => { S.sentences.unshift({ w: 'upgrade', text: upgFill(pre, D.ans, post) + '  (was: ' + pre + span + post + ')', ok: false, day: today(), at: Date.now() }); save(); toast('Saved to My sentences'); finish(); };
+  }
 }
 
 /* ---------- views ---------- */
@@ -195,7 +267,7 @@ function streak(){
   return n;
 }
 function renderHome(){
-  const due = dueCards().length, nl = Math.min(newLeftToday(), pickNew(99).length);
+  const due = dueCards().length, nl = Math.min(newLeftToday(), pickNew(99).length), up = due + nl ? pickUpgrades().length : 0;
   const all = words(), st = all.map(w => statusOf(w.w));
   const learning = st.filter(s => s === 'learning').length, meaning = st.filter(s => s === 'know meaning').length, use = st.filter(s => s === 'can use' || s === 'known').length;
   const t = today(), fc = [...Array(7)].map((_, i) => { let n = 0; for (const id in S.cards){ const c = S.cards[id]; if (c.susp) continue; for (const k of ['m','p']) if ((i === 0 ? c[k].due <= t : c[k].due === t+i)) n++; } return n; });
@@ -203,7 +275,7 @@ function renderHome(){
   const anything = due + nl > 0, rec = S.days[t];
   $('#view').innerHTML = `
   <div class="hero">
-    ${anything ? `<div class="big">${Math.max(1, Math.round((due*12 + nl*90)/60))} min</div><p>${due} review${due === 1 ? '' : 's'} and ${nl} new word${nl === 1 ? '' : 's'} waiting today</p>
+    ${anything ? `<div class="big">${Math.max(1, Math.round((due*12 + nl*90 + up*35)/60))} min</div><p>${due} review${due === 1 ? '' : 's'} and ${nl} new word${nl === 1 ? '' : 's'} waiting today${up ? `, plus ${up} upgrade${up === 1 ? '' : 's'}` : ''}</p>
       <p style="margin-top:14px"><button class="btn hi wide" id="start">Start session</button></p>`
     : `<div class="big">Done</div><p>${rec && rec.done ? 'Nothing left for today. Come back tomorrow: sleep helps new words settle.' : 'Nothing is due right now.'}</p>
       ${pickNew(1).length ? `<p style="margin-top:14px"><button class="btn ghost wide" id="extra" style="background:rgba(255,255,255,.15);color:#fff">Learn ${S.settings.newPerDay} extra words</button></p>` : ''}`}
@@ -293,15 +365,15 @@ function distractors(w, n){
 }
 
 function renderSession(){
-  const task = sess.q[sess.i], w = byId(task.id);
-  if (!w){ return advance(); }
+  const task = sess.q[sess.i], w = task.t === 'upg' ? null : byId(task.id);
+  if (!w && task.t !== 'upg'){ return advance(); }
   $('#tabs').hidden = true;
   $('#top').innerHTML = `<button class="iconbtn" id="quit" aria-label="End session"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     <div class="bar" role="progressbar" aria-valuenow="${sess.i}" aria-valuemax="${sess.total}"><i style="width:${Math.round(sess.i / sess.total * 100)}%"></i></div>
     <button class="iconbtn" id="undo" aria-label="Undo last answer" ${undoSnap ? '' : 'disabled'}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 010 12"/></svg></button>`;
   $('#quit').onclick = () => { save(); sess = null; render(); };
   $('#undo').onclick = undo;
-  ({ intro: tIntro, check: tCheck, m: tMeaning, p: tProduce, nuance: tNuance, use: tUse })[task.t](task, w);
+  ({ intro: tIntro, check: tCheck, m: tMeaning, p: tProduce, nuance: tNuance, use: tUse, upg: tUpgrade })[task.t](task, w);
   $('#view').scrollTop = 0;
 }
 
@@ -578,6 +650,9 @@ function renderSettings(){
   <div class="field"><label for="gr">Grading</label>
     <select id="gr"><option value="auto">Automatic: from your answers</option><option value="self">I'll rate each answer myself</option></select>
     <p class="small muted">Automatic: a wrong answer brings the word back soon; needing a hint or a spelling slip, a bit sooner; a quick exact answer, later.</p></div>
+  <div class="field"><label for="up">Upgrade exercises per day</label>
+    <select id="up"><option value="0">None</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="5">5</option></select>
+    <p class="small muted">Rewrite a plain phrase with a sharper word. Part of your daily session; it favours words you're learning.</p></div>
   <div class="field"><label for="th">Appearance</label>
     <select id="th"><option value="auto">Match phone</option><option value="dark">Dark</option><option value="light">Light</option></select></div>
   <div class="field"><label><input type="checkbox" id="au" ${st.audio ? 'checked' : ''} style="width:22px;height:22px;vertical-align:middle;margin-right:8px">Pronunciation audio</label>
@@ -599,6 +674,7 @@ function renderSettings(){
   $('#minus').onclick = () => setN(-1); $('#plus').onclick = () => setN(1);
   $('#tg').value = String(st.target); $('#tg').onchange = e => { st.target = +e.target.value; save(); };
   $('#au').onchange = e => { st.audio = e.target.checked; save(); };
+  $('#up').value = String(st.upgPerDay == null ? 2 : st.upgPerDay); $('#up').onchange = e => { st.upgPerDay = +e.target.value; save(); };
   $('#gr').value = st.selfGrade ? 'self' : 'auto'; $('#gr').onchange = e => { st.selfGrade = e.target.value === 'self'; save(); };
   $('#th').value = st.theme || 'auto'; $('#th').onchange = e => { st.theme = e.target.value; save(); applyTheme(); };
   reminderStatus().then(t => { const el = $('#rmstat'); if (el) el.innerHTML = t; });
