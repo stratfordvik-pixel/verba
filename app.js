@@ -2,7 +2,7 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 const KEY = 'verba.v1';
 // Set when running inside the Android app (android/), which adds exact reminders, file saving, audio and copy.
 const NATIVE = window.VerbaNative || null;
@@ -175,9 +175,11 @@ function buildQueue(extraNew = 0){
    A plain sentence with a phrase to replace by a stronger word. Ungraded practice in producing words in
    new contexts; it prefers sentences whose answers are words you are learning, so it doubles as recall. */
 const UPG = () => window.UPGRADES || [];
-const UPG_STOP = new Set(['a','an','the','to','my','with','much','by','at','of','up','her','his','about','voters','like','on']);
+const UPG_STOP = new Set(['a','an','the','to','my','with','much','by','at','of','up','her','his','about','like','on','in','for','from','out','is','as','themselves']);
 function upgParts(u){ const m = u.s.match(/^(.*)\[(.*)\](.*)$/); return m ? [m[1], m[2], m[3]] : [u.s, '', '']; }
-function upgKeys(ans){ return norm(ans).split(/\s+/).filter(x => x && !UPG_STOP.has(x)); }
+// Words of the answer that already appear in the highlighted phrase ("delays" in "make the delays worse") are optional.
+function upgKeys(ans, span){ const ctx = new Set(norm(span || '').split(/\s+/)), ks = norm(ans).split(/\s+/).filter(x => x && !UPG_STOP.has(x));
+  const core = ks.filter(x => !ctx.has(x)); return core.length ? core : ks; }
 const stem = x => x.replace(/(ing|ed|es|s|e|ly)$/, '');
 function wordLike(t, k){
   if (t === k) return true;
@@ -188,7 +190,8 @@ function wordLike(t, k){
 }
 function upgMatch(u, input){
   const typed = norm(input).split(/\s+/).filter(Boolean);
-  return u.a.findIndex(ans => { const ks = upgKeys(ans); return ks.length && ks.every(k => typed.some(t => wordLike(t, k))); });
+  const span = upgParts(u)[1];
+  return u.a.findIndex(ans => { const ks = upgKeys(ans, span); return ks.length && ks.every(k => typed.some(t => wordLike(t, k))); });
 }
 function upgDeck(ans){
   const n = norm(ans), parts = n.split(/\s+/);
