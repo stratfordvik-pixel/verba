@@ -2,7 +2,7 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.0';
 const KEY = 'verba.v1';
 // Set when running inside the Android app (android/), which adds exact reminders, file saving, audio and copy.
 const NATIVE = window.VerbaNative || null;
@@ -216,6 +216,11 @@ function tUpgrade(task){
   const D = sess.data, u = UPG()[task.u];
   if (!u) return advance();
   const [pre, span, post] = upgParts(u), done = D.done;
+  // Hints point at the best answer: your own word if one fits, else the first option.
+  const ti = Math.max(0, u.a.findIndex(a => { const w = upgDeck(a); return w && S.cards[w.w]; }));
+  const tgt = u.a[ti], key = upgKeys(tgt, span)[0] || norm(tgt), at = Math.max(0, norm(tgt).indexOf(key));
+  const maxHint = Math.min(2, Math.max(1, key.length - 2)), hint = D.hint || 0;
+  const shown = hint ? tgt.slice(0, at + hint) + '…' : '';
   const hit = done && D.ans ? upgMatch(u, D.ans) : -1;
   const ideas = u.a.map((a, i) => { const w = upgDeck(a), c = w && S.cards[w.w];
     return `<li${i === hit ? ' class="hit"' : ''}><b>${esc(a)}</b>${w ? ` <span class="muted small">· ${esc(w.def)}</span>${c ? ' <span class="tag ok">your word</span>' : ''}` : ''}</li>`; }).join('');
@@ -223,19 +228,20 @@ function tUpgrade(task){
     <p class="small muted">Swap the highlighted words for one sharper, more precise word or phrase.</p>
     <div class="ctx">${esc(pre)}<mark class="up">${esc(span)}</mark>${esc(post)}</div>
     ${done ? `
-      ${D.ans ? (hit >= 0 ? `<div class="fb ok">Nice, that works.</div>` : `<div class="fb">Not one of my suggestions. It may still work: compare below.</div>`)
+      ${D.ans ? (hit >= 0 ? `<div class="fb ok">${hint ? 'Got it, with a hint.' : 'Nice, that works.'}</div>` : `<div class="fb">Not one of my suggestions. It may still work: compare below.</div>`)
         + `<div class="card small"><b>Yours:</b> ${esc(upgFill(pre, D.ans, post))}</div>` : ''}
       <div class="card"><b>Stronger options</b><ul class="ideas">${ideas}</ul>
         <p class="small" style="margin:8px 0 0"><b>For example:</b> ${esc(upgFill(pre, u.a[hit >= 0 ? hit : 0], post))}</p>
         ${u.m ? `<p class="small" style="margin:6px 0 0"><b>Going further:</b> ${esc(u.m)}</p>` : ''}</div>
       <div class="actions" style="display:flex;gap:10px;flex-wrap:wrap">${D.ans && hit < 0 ? '<button class="btn ghost" id="keep">Save for feedback</button>' : ''}<button class="btn" style="flex:1" id="next">Continue</button></div>`
     : `<input type="text" id="ans" placeholder="Your word or phrase" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(D.typed || '')}">
-      <div class="actions" style="display:flex;gap:10px"><button class="btn ghost" id="ideas">Show options</button><button class="btn" style="flex:1" id="chk">Check</button></div>`}`;
+      ${shown ? `<p class="small muted" style="margin:-4px 0 10px">${(u.a.length > 1 ? 'One option' : 'The answer') + ' starts with "' + esc(shown) + '"'}</p>` : ''}
+      <div class="actions" style="display:flex;gap:10px"><button class="btn ghost" id="ideas">${hint >= maxHint ? 'Show options' : hint ? 'First 2 letters' : 'First letter'}</button><button class="btn" style="flex:1" id="chk">Check</button></div>`}`;
   if (!done){
     const a = $('#ans'); a.oninput = () => { D.typed = a.value; };
     const check = () => { const v = a.value.trim(); if (!v){ a.focus(); return; } D.ans = v; D.done = true; renderSession(); };
     $('#chk').onclick = check; a.onkeydown = e => { if (e.key === 'Enter') check(); };
-    $('#ideas').onclick = () => { D.done = true; renderSession(); };
+    $('#ideas').onclick = () => { if (hint >= maxHint) D.done = true; else D.hint = hint + 1; renderSession(); };
   } else {
     const finish = () => { snap(); const U = S.upg, t = today(); if (U.day !== t){ U.day = t; U.n = 0; } U.n++; U.seen[u.s] = t; save(); advance(); };
     $('#next').onclick = finish;
