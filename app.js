@@ -2,7 +2,7 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 const KEY = 'verba.v1';
 // Set when running inside the Android app (android/), which adds exact reminders, file saving, audio and copy.
 const NATIVE = window.VerbaNative || null;
@@ -23,6 +23,14 @@ function sRecall(d, s, r, g){
 function sForget(d, s, r){ return W[11] * Math.pow(d, -W[12]) * (Math.pow(s+1, W[13]) - 1) * Math.exp(W[14]*(1-r)); }
 /* Returns the card's next memory state for grade g (1 Again, 2 Hard, 3 Good, 4 Easy). */
 function schedule(c, g, today, target, fuzz){
+  // A grade between two buttons (e.g. 2.75 after a letter hint) blends their outcomes on a log scale.
+  if (g % 1){
+    const lo = schedule(c, Math.floor(g), today, target, false), hi = schedule(c, Math.ceil(g), today, target, false), f = g % 1;
+    const s = Math.exp(Math.log(lo.s) * (1 - f) + Math.log(hi.s) * f), d = lo.d * (1 - f) + hi.d * f;
+    let iv = Math.min(3650, Math.max(1, Math.round(ivlFor(s, target))));
+    if (fuzz && iv > 3) iv = Math.max(2, Math.round(iv * (0.95 + Math.random()*0.1)));
+    return { s, d, iv };
+  }
   let s, d;
   if (c.s == null){ s = W[g-1]; d = d0(g); }
   else {
@@ -342,7 +350,7 @@ function gradeCard(id, k, g){
 function settleMeaning(c, g, t){
   const m = c.m; if (m.due > t || m.gradedOn === t) return;
   const sawMeaning = sess && sess.data && sess.data.defShown;
-  if (g >= 3 && !sawMeaning){ const n = schedule(m, g, t, S.settings.target, true); Object.assign(m, { s: n.s, d: n.d, last: t, due: t + n.iv, reps: m.reps + 1, gradedOn: t }); }
+  if (g >= 2.5 && !sawMeaning){ const n = schedule(m, g, t, S.settings.target, true); Object.assign(m, { s: n.s, d: n.d, last: t, due: t + n.iv, reps: m.reps + 1, gradedOn: t }); }
   else m.due = t + 1;
 }
 function previewIv(id, k, g){ const c = cardOf(id)[k]; if (c.gradedOn === today()) return null; return schedule(c, g, today(), S.settings.target, false).iv; }
@@ -501,14 +509,31 @@ function tMeaning(task, w){
 const autoGrading = () => !S.settings.selfGrade;
 function autoGradeTyped(w, D){
   if (D.res === 'wrong') return 1;
-  if (D.defShown || D.hint || D.res === 'typo') return 2;
+  if (D.res === 'typo') return 2;
+  // Hints cost a little each, on a sliding scale between Good (3) and Hard (2): meaning, then 1 letter, then 2 letters.
+  if (D.defShown || D.hint) return [2.75, 2.5, 2.25][Math.min(2, D.hint || 0)];
   const plain = (D.ex || '').replace(/[{}]/g, ''), form = formIn(D.ex) || w.w, c = cardOf(w.w);
   const quick = D.ms != null && D.ms <= 3000 + 60 * plain.length + 300 * form.length;
   return (D.res === 'exact' && quick && c && c.p.reps >= 2) ? 4 : 3;
 }
 function autoNext(id, k, g, why){
-  const iv = previewIv(id, k, g); why = why || { 1: 'Missed', 2: 'Recalled with some help', 3: 'Recalled', 4: 'Recalled quickly' }[g];
-  return `<p class="small muted">${why}. ${iv == null ? 'Already reviewed today.' : 'Next review ' + (iv <= 1 ? 'tomorrow' : 'in ' + fmtIv(iv)) + '.'}</p>`;
+  const iv = previewIv(id, k, g); why = why || (g === 2.75 ? 'Recalled with the meaning as a hint' : g % 1 ? 'Recalled with letter hints' : { 1: 'Missed', 2: 'Recalled with some help', 3: 'Recalled', 4: 'Recalled quickly' }[g]);
+  return `<p class="small muted">${why}. ${iv == null ? 'Already reviewed today.' : 'Next review ' + (iv <= 1 ? 'tomorrow' : 'in ' + fmtIv(iv)) + '.'}</p>` + masteryBar(id, k, g);
+}
+/* How well a word is learned: how long each card's memory lasts (its stability), on a log scale where
+   about a year counts as fully learned. The word's score averages the meaning and typed cards. */
+const STAGES = [[25, 'New'], [45, 'Learning'], [65, 'Familiar'], [85, 'Strong'], [101, 'Mastered']];
+const pctOf = s => s ? Math.min(100, Math.round(Math.log(1 + s) / Math.log(366) * 100)) : 0;
+function mastery(c){ return c ? Math.round((pctOf(c.m.s) + pctOf(c.p.s)) / 2) : 0; }
+function masteryBar(id, k, g){
+  const c = cardOf(id); if (!c) return '';
+  const before = mastery(c), t = today(), cc = c[k], n = cc.gradedOn === t ? null : schedule(cc, g, t, S.settings.target, false);
+  const after = { m: Object.assign({}, c.m), p: Object.assign({}, c.p) };
+  if (n) after[k].s = n.s;
+  if (n && k === 'p' && g >= 2.5 && !(sess && sess.data.defShown) && c.m.due <= t && c.m.gradedOn !== t) after.m.s = schedule(c.m, g, t, S.settings.target, false).s;
+  const a = mastery(after), lo = Math.min(a, before), hi = Math.max(a, before), stage = STAGES.find(x => a < x[0])[1];
+  return `<div class="mast" aria-label="How well you know this word: ${a}%"><div class="mtop"><span>How well you know it</span><b>${stage} · ${a}%${a !== before ? ` <em class="${a > before ? 'up' : 'down'}">${a > before ? '+' : '−'}${hi - lo}</em>` : ''}</b></div>
+    <div class="mtrack"><i style="width:${lo}%"></i>${hi > lo ? `<i class="${a > before ? 'gain' : 'loss'}" style="width:${hi - lo}%"></i>` : ''}</div></div>`;
 }
 function tProduce(task, w){
   bindOut = (task, w, ok) => {
@@ -521,7 +546,7 @@ function tProduce(task, w){
     const D = sess.data;
     if (ok && autoGrading()) return autoNext(w.w, 'p', autoGradeTyped(w, D), D.res === 'typo' && !D.defShown && !D.hint ? 'Recalled, with a spelling slip' : null) + `<div class="actions"><button class="btn wide" id="next">Continue</button></div>`;
     if (ok) return `<p class="small muted">How did that feel?</p><div class="actions">${gradeButtons(w.w, 'p', (D.hint || D.defShown) ? [2,3] : [2,3,4])}</div>`;
-    return `<div class="actions" style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn wide" id="again">Continue</button><button class="link" id="mine">I was right, count it</button></div>`;
+    return (autoGrading() ? masteryBar(w.w, 'p', 1) : '') + `<div class="actions" style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn wide" id="again">Continue</button><button class="link" id="mine">I was right, count it</button></div>`;
   });
 }
 
@@ -538,7 +563,7 @@ function tNuance(task, w){
   $('#view').innerHTML = `<div class="kind">Which word fits best?</div>
     <div class="ctx">${picked ? hl(D.ex) : gapped}</div>
     <div class="opts">${D.opts.map((o, i) => `<button class="opt ${picked ? (o.w === w.w ? 'right' : i === D.pick ? 'wrong' : '') : ''}" data-i="${i}" ${picked ? 'disabled' : ''}><b>${esc(o.w)}</b>${picked ? ` <span class="muted small">· ${esc(o.def)}</span>` : ''}</button>`).join('')}</div>
-    ${picked ? `<div class="fb ${right ? 'ok">Right.' : 'no">Not quite.'}</div>${w.vs ? `<div class="card small"><b>The difference:</b> ${esc(w.vs)}</div>` : ''}
+    ${picked ? `<div class="fb ${right ? 'ok">Right.' : 'no">Not quite.'}</div>${masteryBar(w.w, 'p', right ? 3 : 2)}${w.vs ? `<div class="card small"><b>The difference:</b> ${esc(w.vs)}</div>` : ''}
       <div class="actions"><button class="btn wide" id="next">Continue</button></div>` : ''}`;
   document.querySelectorAll('.opt').forEach(b => b.onclick = () => { D.pick = +b.dataset.i; renderSession(); });
   const n = $('#next'); if (n) n.onclick = () => { snap(); gradeCard(w.w, 'p', right ? 3 : 2); advance(); };
