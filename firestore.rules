@@ -1,0 +1,27 @@
+rules_version = '2';
+// Security rules for the shared-words inbox. Paste these into Firebase console > Firestore > Rules.
+// Anyone using the app can add a word (with size limits); nobody can change or delete one; the daily
+// review reads the list. Everything else in the database is closed.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function str(d, k, max) { return !(k in d) || (d[k] is string && d[k].size() <= max); }
+    function ex(l, i) { return l.size() <= i || (l[i] is string && l[i].size() <= 300); }
+
+    match /submissions/{id} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['w', 'pos', 'def', 'ex', 'note', 'by', 'v'])
+        && request.resource.data.keys().hasAll(['w', 'def', 'ex'])
+        && request.resource.data.w is string
+        && request.resource.data.w.size() >= 2 && request.resource.data.w.size() <= 40
+        && request.resource.data.def is string
+        && request.resource.data.def.size() >= 2 && request.resource.data.def.size() <= 300
+        && request.resource.data.ex is list
+        && request.resource.data.ex.size() >= 1 && request.resource.data.ex.size() <= 5
+        && ex(request.resource.data.ex, 0) && ex(request.resource.data.ex, 1) && ex(request.resource.data.ex, 2)
+        && ex(request.resource.data.ex, 3) && ex(request.resource.data.ex, 4)
+        && str(request.resource.data, 'pos', 30) && str(request.resource.data, 'note', 200)
+        && str(request.resource.data, 'by', 30) && str(request.resource.data, 'v', 20);
+      allow update, delete: if false;
+    }
+  }
+}

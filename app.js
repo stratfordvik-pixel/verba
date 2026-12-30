@@ -2,11 +2,14 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.4.0';
 const KEY = 'verba.v1';
 // Set when running inside the Android app (android/), which adds exact reminders, file saving, audio and copy.
 const NATIVE = window.VerbaNative || null;
 const APK_URL = 'https://github.com/stratfordvik-pixel/verba/releases/latest/download/verba.apk';
+/* Shared words: a free Firestore database is the inbox (see REVIEW.md). These two values come from the
+   Firebase console and are public identifiers, not secrets. Empty = sharing switched off. */
+const SHARE = Object.assign({ project: '', key: '', base: 'https://firestore.googleapis.com/v1' }, window.VERBA_SHARE_TEST || {});
 
 /* ---------- FSRS-4.5 ---------- */
 const W = [0.4872,1.4003,3.7145,13.8206,5.1618,1.2298,0.8975,0.031,1.6474,0.1367,1.0461,2.1072,0.0793,0.3246,1.587,0.2272,2.8755];
@@ -109,7 +112,8 @@ function save(){
   catch (e) { if (!saveWarned){ saveWarned = true; toast('Progress could not be saved on this device.'); } }
 }
 const today = () => dayNum();
-function words(){ return (window.DECK || []).concat(S.custom || []); }
+function ownWords(){ const have = new Set((window.DECK || []).map(x => x.w)); return (S.custom || []).filter(c => !have.has(c.w)); }
+function words(){ return (window.DECK || []).concat(ownWords()); }
 function byId(id){ return words().find(x => x.w === id); }
 function dayRec(d = today()){ return S.days[d] || (S.days[d] = { news: 0, reviews: 0, done: false }); }
 function cardOf(id){ return S.cards[id]; }
@@ -153,7 +157,7 @@ function dueCards(t = today()){
 function pickNew(n){
   const t = today(), picks = [];
   const recent = new Set(Object.keys(S.cards).filter(id => t - S.cards[id].intro < 3));
-  const pool = (S.custom || []).concat(window.DECK || []).filter(w => !S.cards[w.w]);
+  const pool = ownWords().concat(window.DECK || []).filter(w => !S.cards[w.w]);
   for (const w of pool){
     if (picks.length >= n) break;
     const clash = (w.near || []).some(x => recent.has(x) || picks.some(p => p.w === x));
@@ -297,6 +301,7 @@ function renderHome(){
     : `<div class="big">Done</div><p>${rec && rec.done ? 'Nothing left for today. Come back tomorrow: sleep helps new words settle.' : 'Nothing is due right now.'}</p>
       ${pickNew(1).length ? `<p style="margin-top:14px"><button class="btn ghost wide" id="extra" style="background:rgba(255,255,255,.15);color:#fff">Learn ${S.settings.newPerDay} extra words</button></p>` : ''}`}
   </div>
+  ${newsHTML()}
   <div class="stats">
     <div class="stat"><b>${learning}</b><span>learning</span></div>
     <div class="stat"><b>${meaning}</b><span>know the meaning</span></div>
@@ -309,6 +314,7 @@ function renderHome(){
   <p class="small muted">Each word has two cards: recall its meaning, and produce the word yourself. Words come back just before you're likely to forget them, at growing gaps: next day, then about 4 days, 2–3 weeks, 2 months and so on. Missed words come back sooner.</p>`;
   const b = $('#start'); if (b) b.onclick = () => startSession();
   const e = $('#extra'); if (e) e.onclick = () => startSession(S.settings.newPerDay);
+  const nk = $('#newsok'); if (nk) nk.onclick = () => { S.news = []; save(); renderHome(); };
 }
 
 /* ---------- session ---------- */
@@ -373,6 +379,7 @@ function entryHTML(w, opts = {}){
     ${w.vs && near.length ? `<div class="note"><b>Compared with ${esc(near.join(', '))}</b>${esc(w.vs)}</div>` : ''}
     ${w.trap ? `<div class="note"><b>Watch out</b>${esc(w.trap)}</div>` : ''}
     ${w.origin ? `<div class="note"><b>Origin</b>${esc(w.origin)}</div>` : ''}
+    ${w.by ? `<div class="note"><b>Shared by</b>${esc(w.by)}</div>` : ''}
   </div>`;
 }
 function distractors(w, n){
@@ -616,16 +623,18 @@ function renderWords(){
 function wordSheet(id){
   const w = byId(id), c = cardOf(id), t = today();
   const info = c ? `<p class="small muted">Meaning: next ${c.m.due <= t ? 'today' : 'in ' + fmtIv(c.m.due - t)} · Typing it: next ${c.p.due <= t ? 'today' : 'in ' + fmtIv(c.p.due - t)} · ${c.m.reps + c.p.reps} reviews, ${c.m.lapses + c.p.lapses} missed</p>` : '<p class="small muted">Not started yet.</p>';
-  sheet(`<div class="word">${esc(w.w)}</div>${info}${entryHTML(w, { all: true })}
+  sheet(`<div class="word">${esc(w.w)}</div>${info}${w.custom ? shareStatus(w) : ''}${entryHTML(w, { all: true })}
     <div class="btns">
       ${!c ? '<button class="btn" data-a="next">Learn it next</button>' : ''}
       ${!c || !c.known ? '<button class="btn ghost" data-a="known">I already know it</button>' : ''}
       ${c ? `<button class="btn ghost" data-a="susp">${c.susp ? 'Resume' : 'Pause'}</button><button class="btn ghost" data-a="reset">Reset progress</button>` : ''}
+      ${w.custom && shareOn() && !w.share ? '<button class="btn ghost" data-a="share">Share with the group</button>' : ''}
       ${w.custom ? '<button class="btn ghost" data-a="del">Delete word</button>' : ''}
       <button class="btn ghost" data-a="close">Close</button></div>`, a => {
     if (a === 'next'){ const d = window.DECK, i = d.findIndex(x => x.w === id); if (i > 0){ d.unshift(d.splice(i, 1)[0]); } S.priority = id; save(); toast(`"${id}" will be your next new word`); }
     if (a === 'known'){ const far = t + 60; S.cards[id] = Object.assign(c || { intro: t, exi: 0 }, { known: true, m: { s: 60, d: 3, due: far, last: t, reps: 1, lapses: 0 }, p: { s: 45, d: 4, due: t + 45, last: t, reps: 1, lapses: 0 }, used: true }); save(); }
     if (a === 'susp'){ c.susp = !c.susp; save(); }
+    if (a === 'share'){ w.share = true; delete w.shareErr; save(); sendShared(); toast('Shared. It will be reviewed within a day.'); }
     if (a === 'reset'){ return confirmSheet(`Reset progress for "${id}"? It will come back as a new word.`, 'Reset', () => { delete S.cards[id]; save(); renderWords(); }); }
     if (a === 'del'){ return confirmSheet(`Delete "${id}" and its progress?`, 'Delete', () => { S.custom = S.custom.filter(x => x.w !== id); delete S.cards[id]; save(); renderWords(); }); }
     closeSheet(); if (tab === 'words') renderWords();
@@ -639,6 +648,9 @@ function addWordSheet(){
     <div class="field"><label for="nd">Meaning</label><input type="text" id="nd" placeholder="In your own words"></div>
     <div class="field"><label for="ne">Example sentences (one per line, must contain the word)</label><textarea id="ne"></textarea></div>
     <div class="field"><label for="nn">Note (optional)</label><input type="text" id="nn" placeholder="Where you saw it, tone, a memory hook…"></div>
+    ${shareOn() ? `<div class="field"><label><input type="checkbox" id="nsh" checked style="width:22px;height:22px;vertical-align:middle;margin-right:8px">Share with the group</label>
+      <p class="small muted">A daily review checks the spelling, meaning and level, then adds good words to everyone's word bank with full practice material. You can study it straight away either way.</p></div>
+      ${S.settings.name ? '' : '<div class="field"><label for="nm">Your first name, shown with words you share (optional)</label><input type="text" id="nm" maxlength="30"></div>'}` : ''}
     <p id="nerr" class="fb no" hidden></p>
     <div class="btns"><button class="btn" data-a="save">Save word</button><button class="btn ghost" data-a="close">Cancel</button></div>`, a => {
     if (a !== 'save') return closeSheet();
@@ -650,9 +662,77 @@ function addWordSheet(){
     const stem = word.toLowerCase().slice(0, Math.max(3, Math.min(word.length, word.length - 2)));
     const ex = lines.map(l => /\{.+\}/.test(l) ? l : l.replace(new RegExp(`\\b(${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[a-z]*)`, 'i'), '{$1}')).filter(l => /\{.+\}/.test(l));
     if (!ex.length) return err('Add at least one example sentence that contains the word.');
-    S.custom = S.custom || []; S.custom.push({ w: word, pos: $('#np').value.trim(), def, ex, col: [], tone: $('#nn').value.trim(), custom: true });
-    save(); closeSheet(); toast(`"${word}" added. It will come up as one of your next new words.`); renderWords();
+    const share = shareOn() && $('#nsh') && $('#nsh').checked;
+    if (share && $('#nm') && $('#nm').value.trim()) S.settings.name = $('#nm').value.trim().slice(0, 30);
+    S.custom = S.custom || []; S.custom.push(Object.assign({ w: word, pos: $('#np').value.trim(), def, ex, col: [], tone: $('#nn').value.trim(), custom: true }, share ? { share: true } : {}));
+    save(); closeSheet(); toast(`"${word}" added${share ? ' and shared' : ''}. It will come up as one of your next new words.`); renderWords();
+    if (share) sendShared();
   });
+}
+
+/* ---------- shared words ----------
+   A word you share goes to the inbox (Firestore). Once a day a review (REVIEW.md) adds good words to
+   words.js with full practice material and records every decision in community.js, which reaches all
+   phones with the next update. Until then the word is yours only. When it is accepted, your progress
+   moves to the word-bank copy and your own copy is removed. */
+const shareOn = () => !!(SHARE.project && SHARE.key);
+const fsVal = v => Array.isArray(v) ? { arrayValue: { values: v.map(fsVal) } } : { stringValue: String(v) };
+let sending = false;
+async function sendShared(){
+  if (!shareOn() || sending) return;
+  sending = true;
+  try {
+    for (const w of (S.custom || []).filter(x => x.share && !x.sub && !x.shareErr)){
+      const f = { w: w.w.slice(0, 40), def: w.def.slice(0, 300), ex: w.ex.slice(0, 5).map(e => e.slice(0, 300)), v: APP_VERSION };
+      if (w.pos) f.pos = w.pos.slice(0, 30);
+      if (w.tone) f.note = w.tone.slice(0, 200);
+      if (S.settings.name) f.by = S.settings.name.slice(0, 30);
+      const fields = {}; for (const k in f) fields[k] = fsVal(f[k]);
+      let r;
+      try { r = await fetch(`${SHARE.base}/projects/${encodeURIComponent(SHARE.project)}/databases/(default)/documents/submissions?key=${encodeURIComponent(SHARE.key)}`,
+        { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fields }) }); }
+      catch (e) { break; }                                   // offline: try again later
+      if (r.ok){ const d = await r.json(); w.sub = { id: d.name.split('/').pop(), day: today() }; save(); }
+      else if (r.status >= 400 && r.status < 500 && r.status !== 429){ w.shareErr = r.status; save(); }   // refused: retrying won't help
+      else break;
+    }
+  } finally { sending = false; }
+}
+function shareStatus(w){
+  if (!w.share) return '';
+  const R = window.COMMUNITY && window.COMMUNITY.reviews, r = w.sub && R && R[w.sub.id];
+  const msg = w.shareErr ? 'Could not be shared (the group inbox refused it).'
+    : !w.sub ? 'Shared with the group: it will be sent when you are online.'
+    : r && r.s === 'rejected' ? `Not added for everyone: ${esc(r.note || 'it did not pass the review')}. It stays in your own words.`
+    : 'Shared with the group. Waiting for review, usually within a day.';
+  return `<p class="small muted">${msg}</p>`;
+}
+function applyReviews(){
+  const R = (window.COMMUNITY && window.COMMUNITY.reviews) || {}, deck = new Set((window.DECK || []).map(x => x.w));
+  let changed = false;
+  for (const cw of (S.custom || []).slice()){
+    const r = cw.sub && R[cw.sub.id];
+    if (!r || cw.sub.done) continue;
+    if (r.s === 'added' || r.s === 'exists'){
+      if (!deck.has(r.w)) continue;                          // word bank not updated yet: wait
+      if (S.cards[cw.w] && !S.cards[r.w]) S.cards[r.w] = S.cards[cw.w];
+      if (cw.w !== r.w) delete S.cards[cw.w];
+      S.custom = S.custom.filter(x => x !== cw);
+    } else cw.sub.done = r.s;
+    (S.news = S.news || []).push({ w: r.w || cw.w, from: cw.w, s: r.s, note: r.note || '' });
+    changed = true;
+  }
+  if (changed) save();
+}
+function newsHTML(){
+  const N = S.news || [];
+  if (!N.length) return '';
+  const spelt = n => n.from && n.from !== n.w ? ` (you wrote “${esc(n.from)}”)` : '';
+  const line = n => n.s === 'added' ? `<b>${esc(n.w)}</b>${spelt(n)} is now in everyone's word bank, with full practice material.`
+    : n.s === 'exists' ? `<b>${esc(n.w)}</b>${spelt(n)} was already in the word bank, so your progress moved to it.`
+    : `<b>${esc(n.w)}</b> wasn't added for everyone: ${esc(n.note || 'it did not pass the review')}. It stays in your own words.`;
+  return `<div class="card"><b>Your shared words</b>${N.map(n => `<p class="small" style="margin:6px 0 0">${line(n)}${n.s !== 'rejected' && n.note ? ` <span class="muted">${esc(n.note)}</span>` : ''}</p>`).join('')}
+    <p style="margin:10px 0 0"><button class="btn ghost" id="newsok">OK</button></p></div>`;
 }
 
 /* ---------- sentences tab ---------- */
@@ -687,6 +767,8 @@ function renderSettings(){
   <div class="field"><label for="up">Upgrade exercises per day</label>
     <select id="up"><option value="0">None</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="5">5</option></select>
     <p class="small muted">Rewrite a plain phrase with a sharper word. Part of your daily session; it favours words you're learning.</p></div>
+  ${shareOn() ? `<div class="field"><label for="nm">Your name on shared words</label><input type="text" id="nm" maxlength="30" placeholder="First name" value="${esc(st.name || '')}">
+    <p class="small muted">Words you share show "Shared by" this name.</p></div>` : ''}
   <div class="field"><label for="th">Appearance</label>
     <select id="th"><option value="auto">Match phone</option><option value="dark">Dark</option><option value="light">Light</option></select></div>
   <div class="field"><label><input type="checkbox" id="au" ${st.audio ? 'checked' : ''} style="width:22px;height:22px;vertical-align:middle;margin-right:8px">Pronunciation audio</label>
@@ -708,6 +790,7 @@ function renderSettings(){
   $('#minus').onclick = () => setN(-1); $('#plus').onclick = () => setN(1);
   $('#tg').value = String(st.target); $('#tg').onchange = e => { st.target = +e.target.value; save(); };
   $('#au').onchange = e => { st.audio = e.target.checked; save(); };
+  const nmf = $('#nm'); if (nmf) nmf.onchange = e => { st.name = e.target.value.trim().slice(0, 30); save(); };
   $('#up').value = String(st.upgPerDay == null ? 2 : st.upgPerDay); $('#up').onchange = e => { st.upgPerDay = +e.target.value; save(); };
   $('#gr').value = st.selfGrade ? 'self' : 'auto'; $('#gr').onchange = e => { st.selfGrade = e.target.value === 'self'; save(); };
   $('#th').value = st.theme || 'auto'; $('#th').onchange = e => { st.theme = e.target.value; save(); applyTheme(); };
@@ -852,5 +935,8 @@ if ('serviceWorker' in navigator && window.isSecureContext && location.protocol 
     toast('A new version with updates is ready.', 'Reload', () => location.reload());
   });
 }
+applyReviews();
 render();
 syncMeta();
+sendShared();
+window.addEventListener('online', sendShared);
