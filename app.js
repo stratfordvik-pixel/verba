@@ -2,14 +2,14 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.5.0';
 const KEY = 'verba.v1';
 // Set when running inside the Android app (android/), which adds exact reminders, file saving, audio and copy.
 const NATIVE = window.VerbaNative || null;
 const APK_URL = 'https://github.com/stratfordvik-pixel/verba/releases/latest/download/verba.apk';
 /* Shared words: a free Firestore database is the inbox (see REVIEW.md). These two values come from the
    Firebase console and are public identifiers, not secrets. Empty = sharing switched off. */
-const SHARE = Object.assign({ project: '', key: '', base: 'https://firestore.googleapis.com/v1' }, window.VERBA_SHARE_TEST || {});
+const SHARE = Object.assign({ project: 'verba-54aa8', key: 'AIzaSyBWYDkUflEulRtt6nZyesbGfI5bFQKsu_Y', base: 'https://firestore.googleapis.com/v1' }, window.VERBA_SHARE_TEST || {});
 
 /* ---------- FSRS-4.5 ---------- */
 const W = [0.4872,1.4003,3.7145,13.8206,5.1618,1.2298,0.8975,0.031,1.6474,0.1367,1.0461,2.1072,0.0793,0.3246,1.587,0.2272,2.8755];
