@@ -2,7 +2,7 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '2.5.0';
+const APP_VERSION = '2.6.0';
 const KEY = 'verba.v1';
 // Set when running inside the Android app (android/), which adds exact reminders, file saving, audio and copy.
 const NATIVE = window.VerbaNative || null;
@@ -580,7 +580,7 @@ function tUse(task, w){
   const D = sess.data;
   $('#view').innerHTML = `<div class="kind">Use it</div>
     <div class="word">${esc(w.w)}</div>
-    <div class="def">${esc(w.def)}</div>
+    ${D.checked ? '' : D.showDef ? `<div class="def">${esc(cueDef(w))}</div>` : '<p><button class="link small" id="sdef">Show meaning</button></p>'}
     <p class="small muted">Write a sentence of your own, ideally about your work or life. Try one of these pairings: ${(w.col || []).slice(0, 3).map(esc).join('; ')}.</p>
     <textarea id="txt" placeholder="Your sentence" ${D.checked ? 'disabled' : ''}>${esc(D.txt || '')}</textarea>
     ${D.checked ? `<div class="card small">Compare with the examples and usage notes below. Does yours sound natural?</div>${entryHTML(w)}
@@ -588,6 +588,7 @@ function tUse(task, w){
       : `<div class="actions" style="display:flex;gap:10px"><button class="btn ghost" id="skip">Skip</button><button class="btn" style="flex:1" id="chk">Compare</button></div>`}`;
   if (!D.checked){
     $('#chk').onclick = () => { const v = $('#txt').value.trim(); if (!v){ $('#txt').focus(); return; } D.txt = v; D.checked = true; renderSession(); };
+    const sd = $('#sdef'); if (sd) sd.onclick = () => { D.txt = $('#txt').value; D.showDef = true; renderSession(); };
     $('#skip').onclick = () => advance();
   } else document.querySelectorAll('[data-ok]').forEach(b => b.onclick = () => {
     snap(); S.sentences.unshift({ w: w.w, text: D.txt, ok: b.dataset.ok === '1', day: today(), at: Date.now() }); cardOf(w.w).used = true; save();
