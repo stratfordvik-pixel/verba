@@ -2,7 +2,7 @@
    Scheduling: FSRS-4.5 (open-source Free Spaced Repetition Scheduler) with default parameters.
    Each word has two memory cards: "m" (word -> meaning) and "p" (meaning/context -> type the word). */
 'use strict';
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.7.0';
 const KEY = 'verba.v1';
 // Set when running inside the Android app (android/), which adds exact reminders, file saving, audio and copy.
 const NATIVE = window.VerbaNative || null;
@@ -158,10 +158,16 @@ function pickNew(n){
   const t = today(), picks = [];
   const recent = new Set(Object.keys(S.cards).filter(id => t - S.cards[id].intro < 3));
   const pool = ownWords().concat(window.DECK || []).filter(w => !S.cards[w.w]);
-  for (const w of pool){
-    if (picks.length >= n) break;
-    const clash = (w.near || []).some(x => recent.has(x) || picks.some(p => p.w === x));
-    if (!clash) picks.push(w);
+  // At most one object word (theme Things) a day, so they're spread out among the others.
+  let things = Object.keys(S.cards).filter(id => S.cards[id].intro === t && (byId(id) || {}).theme === 'Things').length;
+  for (const strict of [true, false]){
+    for (const w of pool){
+      if (picks.length >= n) break;
+      if (picks.includes(w)) continue;
+      const clash = (w.near || []).some(x => recent.has(x) || picks.some(p => p.w === x));
+      if (clash || (strict && w.theme === 'Things' && things >= 1)) continue;
+      picks.push(w); if (w.theme === 'Things') things++;
+    }
   }
   return picks;
 }
@@ -384,8 +390,10 @@ function entryHTML(w, opts = {}){
 }
 function distractors(w, n){
   const others = shuffle(words().filter(x => x.w !== w.w && x.def !== w.def));
-  const same = others.filter(x => (x.pos || '').split(' ')[0] === (w.pos || '').split(' ')[0]);
-  return same.concat(others.filter(x => !same.includes(x))).slice(0, n);
+  const thing = x => x.theme === 'Things', pos = x => (x.pos || '').split(' ')[0];
+  // Objects are compared with objects, and abstract words with abstract words, so no option stands out.
+  const rank = x => (thing(x) === thing(w) ? 0 : 2) + (pos(x) === pos(w) ? 0 : 1);
+  return others.sort((a, b) => rank(a) - rank(b)).slice(0, n);
 }
 
 function renderSession(){
